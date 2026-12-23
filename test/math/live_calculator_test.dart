@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:perfect_freehand/perfect_freehand.dart';
 import 'package:saber/components/canvas/_stroke.dart';
 import 'package:saber/data/editor/page.dart';
+import 'package:saber/data/flavor_config.dart';
 import 'package:saber/data/prefs.dart';
 import 'package:saber/math/calculate_dialog.dart';
 import 'package:saber/math/calculator.dart';
@@ -11,6 +12,7 @@ import 'package:saber/math/live_calculator.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  FlavorConfig.setup();
 
   late EditorPage page;
 

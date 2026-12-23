@@ -357,6 +357,11 @@ class Calculator {
     for (final match in _tokenPattern.allMatches(text)) {
       final token = match[0]!;
       if (_ignored.contains(token)) continue;
+      if (token.startsWith('.') &&
+          tokens.isNotEmpty &&
+          _Parser._number.hasMatch(tokens.last)) {
+        throw CalculatorException("${tokens.last}$token isn't a number");
+      }
       if (RegExp(r'^\d').hasMatch(token)) {
         final digits = token.endsWith(',')
             ? token.substring(0, token.length - 1)
