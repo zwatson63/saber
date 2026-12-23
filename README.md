@@ -1,3 +1,18 @@
+> [!IMPORTANT]
+> **This is an unofficial fork of [Saber](https://github.com/saber-notes/saber).**
+> It isn't made, endorsed or supported by Saber's developers. For the official app, go to
+> [saber-notes/saber](https://github.com/saber-notes/saber). Please don't report this fork's problems there.
+>
+> This fork, **Saber Math**, adds two things on the
+> [`math-convert`](https://github.com/zwatson63/saber/tree/math-convert) branch:
+> - **Resize a selection:** lasso your writing and drag the round handle.
+> - **Convert to Math:** turn handwritten equations into typeset ones on your device.
+>
+> The code is GPL-3.0, like Saber. The maths model ([InkTeX](https://github.com/Wosca/inktex) v4-Mini)
+> is downloaded separately on first use and is licensed for **non-commercial use only** (CC BY-NC-SA 4.0).
+>
+> Everything below is Saber's original README. Its download links are for the official app, not this fork.
+
 # <img src="https://github.com/saber-notes/saber/raw/main/assets/icon/icon.png" width="30" height="30" alt="Logo"> Saber
 
 [<img src='https://github.com/saber-notes/saber/blob/main/assets_raw/badges/google-play-badge.svg'
