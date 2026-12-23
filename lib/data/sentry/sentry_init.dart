@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:saber/data/is_this_a_test.dart';
@@ -14,11 +13,10 @@ export 'package:sentry_flutter/sentry_flutter.dart' show SentryWidget;
 /// Also see [isSentryEnabled].
 ///
 /// This flag will be:
-/// - false if the foss patches were applied before this build
-/// - false on Linux (except in tests)
-/// - true otherwise
-@pragma('vm:platform-const-if', !kDebugMode)
-bool get isSentryAvailable => !Platform.isLinux || isThisATest;
+/// - true in tests
+/// - false otherwise, because this unofficial fork shouldn't send
+///   its crash reports to Saber's developer
+bool get isSentryAvailable => isThisATest;
 
 /// Whether Sentry was initialized when the app started.
 ///

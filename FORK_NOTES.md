@@ -18,6 +18,7 @@ To merge upstream updates: `git fetch upstream && git merge upstream/main`.
 | `lib/components/toolbar/selection_bar.dart` | "Convert to Math" button |
 | `lib/components/toolbar/toolbar.dart` | Passes the button's callback through |
 | `lib/data/editor/editor_history.dart` | `HistoricResize` and `HistoricReplace` |
+| `lib/data/sentry/sentry_init.dart` | Never sends crash reports to Saber's developer |
 | `lib/pages/editor/editor.dart` | Handle dragging, undo, and replacing the ink |
 
 ## New files
@@ -35,3 +36,13 @@ To merge upstream updates: `git fetch upstream && git merge upstream/main`.
 
 InkTeX v4-Mini's weights are CC BY-NC-SA 4.0 (non-commercial). They are
 downloaded on first use and must not be committed to this repo or bundled.
+
+## Releases
+
+Builds pass `UPDATE_CHECK=false`, because Saber's update checker looks for the
+official app. To publish a release, set `VERSION` in `math-fork.yml`, write
+`RELEASE_NOTES.md`, and push a commit with `[release]` in its message.
+
+Releases are signed with a private key kept in the `MATH_SIGNING` Actions
+secret (a base64 tar of `math.jks` and `key.properties`). Losing it means users
+must reinstall the app to update, so keep a backup. Never commit it.
