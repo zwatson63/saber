@@ -12,7 +12,8 @@ To merge upstream updates: `git fetch upstream && git merge upstream/main`.
 | `android/app/build.gradle.kts` | Own `applicationId`, so it installs beside stock Saber |
 | `android/app/src/main/AndroidManifest.xml` | Matching clipboard provider authority, and the app name |
 | `android/app/proguard-rules.pro` | Keeps ONNX Runtime's classes in release builds |
-| `pubspec.yaml`, `pubspec.lock` | `flutter_math_fork` and `flutter_onnxruntime` |
+| `README.md` | Says that this is an unofficial fork |
+| `pubspec.yaml` | `flutter_math_fork` and `flutter_onnxruntime` |
 | `lib/components/canvas/_canvas_painter.dart` | Draws the resize handle |
 | `lib/components/toolbar/selection_bar.dart` | "Convert to Math" button |
 | `lib/components/toolbar/toolbar.dart` | Passes the button's callback through |
