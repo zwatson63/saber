@@ -1,0 +1,63 @@
+name: Build Saber Math APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - math-convert
+
+permissions:
+  contents: read
+
+concurrency:
+  group: math-fork-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: "./.github/shared_workflows/install_apt_dependencies"
+
+      - uses: adil192/setup-flutter-submodule@v3
+        with:
+          flutter-path: submodules/flutter
+
+      - name: Setup Android build tools
+        run: |
+          ANDROID_NDK=/usr/local/lib/android/sdk/ndk/29.0.14206865
+          echo "ANDROID_NDK=$ANDROID_NDK" >> $GITHUB_ENV
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK" >> $GITHUB_ENV
+          echo "ANDROID_NDK_ROOT=$ANDROID_NDK" >> $GITHUB_ENV
+          echo "JAVA_HOME=$JAVA_HOME_25_X64" >> $GITHUB_ENV
+
+      - run: flutter config --no-cli-animations
+
+      - run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings lib test
+
+      - name: Test the fork's features
+        run: |
+          tests="test/editor_history_test.dart test/stroke_shift_test.dart test/stroke_circle_test.dart test/stroke_rectangle_test.dart"
+          if [ -d test/math ]; then tests="$tests test/math"; fi
+          flutter test --no-pub $tests
+
+      - name: Build APK
+        run: flutter build apk --release --target-platform android-arm,android-arm64
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: saber-math-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pubspec-lock
+          path: pubspec.lock
