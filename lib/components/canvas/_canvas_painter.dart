@@ -13,6 +13,7 @@ import 'package:saber/data/extensions/color_extensions.dart';
 import 'package:saber/data/tools/highlighter.dart';
 import 'package:saber/data/tools/laser_pointer.dart';
 import 'package:saber/data/tools/select.dart';
+import 'package:saber/math/selection_geometry.dart';
 import 'package:saber/data/tools/shape_pen.dart';
 
 class CanvasPainter extends CustomPainter {
@@ -54,7 +55,7 @@ class CanvasPainter extends CustomPainter {
     for (final stroke in laserStrokes) _drawLaserStroke(canvas, stroke);
     _drawCurrentStroke(canvas);
     _drawDetectedShape(canvas);
-    _drawSelection(canvas);
+    _drawSelection(canvas, size);
     _drawPageIndicator(canvas, size);
   }
 
@@ -228,7 +229,7 @@ class CanvasPainter extends CustomPainter {
     }
   }
 
-  void _drawSelection(Canvas canvas) {
+  void _drawSelection(Canvas canvas, Size pageSize) {
     if (currentSelection == null) return;
 
     // draw translucent fill
@@ -248,6 +249,23 @@ class CanvasPainter extends CustomPainter {
         ..strokeWidth = 3
         ..style = .stroke,
     );
+
+    if (Select.currentSelect.doneSelecting && !currentSelection!.isEmpty) {
+      final handle = SelectionResize.handlePosition(
+        currentSelection!.path,
+        pageSize,
+      );
+      canvas.drawCircle(
+        handle,
+        SelectionResize.handleRadius,
+        Paint()..color = primaryColor,
+      );
+      canvas.drawCircle(
+        handle,
+        SelectionResize.handleRadius * 0.5,
+        Paint()..color = Colors.white,
+      );
+    }
   }
 
   static const double _pageIndicatorFontSize = 20;

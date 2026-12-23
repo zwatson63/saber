@@ -161,6 +161,10 @@ dependencies:
   image: 4.10.2  # 4.11.0 has a broken version constraint for `archive`
   pool: ^1.5.2
 
+  # Convert to Math
+  flutter_math_fork: ^0.7.4
+  flutter_onnxruntime: ^1.9.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

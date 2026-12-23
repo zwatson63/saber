@@ -48,6 +48,8 @@ import 'package:saber/data/tools/pencil.dart';
 import 'package:saber/data/tools/select.dart';
 import 'package:saber/data/tools/shape_pen.dart';
 import 'package:saber/i18n/strings.g.dart';
+import 'package:saber/math/convert_to_math_dialog.dart';
+import 'package:saber/math/selection_geometry.dart';
 import 'package:saber/pages/home/whiteboard.dart';
 import 'package:sbn/change.dart';
 import 'package:super_clipboard/super_clipboard.dart';
@@ -376,6 +378,16 @@ class EditorState extends State<Editor> {
           image.newImage = true;
         }
 
+      case (final HistoricResize historic):
+        historic.before.restore();
+        for (final page in coreInfo.pages) page.redrawStrokes();
+
+      case (final HistoricReplace historic):
+        // Put the old items back first so that their page isn't removed.
+        undo(historic.removed);
+        undo(historic.added);
+        return;
+
       case (final HistoricPageDelete historic):
         // make sure we already have a (blank/otherwise) page at this index
         createPage(historic.pageIndex - 1);
@@ -515,6 +527,9 @@ class EditorState extends State<Editor> {
   /// Used to record a move in the history.
   Offset moveOffset = .zero;
 
+  /// The current drag of the selection's resize handle, if any.
+  SelectionResize? _selectionResize;
+
   var isHovering = true;
   int? dragPageIndex;
   PointerDeviceKind? currentPointerKind;
@@ -565,6 +580,7 @@ class EditorState extends State<Editor> {
     final page = coreInfo.pages[dragPageIndex!];
     final position = page.renderBox!.globalToLocal(details.focalPoint);
     history.canRedo = false;
+    _selectionResize = null;
 
     if (currentTool is Pen) {
       (currentTool as Pen).onDragStart(
@@ -584,6 +600,16 @@ class EditorState extends State<Editor> {
     } else if (currentTool is Select) {
       final select = currentTool as Select;
       if (select.doneSelecting &&
+          select.selectResult.pageIndex == dragPageIndex!) {
+        _selectionResize = SelectionResize.tryStart(
+          select.selectResult,
+          position,
+          page.size,
+        );
+      }
+      if (_selectionResize != null) {
+        // resize selection in onDrawUpdate
+      } else if (select.doneSelecting &&
           select.selectResult.pageIndex == dragPageIndex! &&
           select.selectResult.path.contains(position)) {
         // drag selection in onDrawUpdate
@@ -628,7 +654,9 @@ class EditorState extends State<Editor> {
       removeExcessPages();
     } else if (currentTool is Select) {
       final select = currentTool as Select;
-      if (select.doneSelecting) {
+      if (_selectionResize != null) {
+        _selectionResize!.update(position);
+      } else if (select.doneSelecting) {
         // Between -1 and 1
         int pageOffset = 0;
         if (position.dy > page.size.height + changePageThreshold) {
@@ -789,6 +817,17 @@ class EditorState extends State<Editor> {
         if (erased.isEmpty) return;
         history.recordChange(HistoricDelete(strokes: erased, images: []));
       } else if (currentTool is Select) {
+        final resize = _selectionResize;
+        if (resize != null) {
+          _selectionResize = null;
+          final change = resize.finish();
+          if (change != null) {
+            history.recordChange(
+              HistoricResize(before: change.before, after: change.after),
+            );
+          }
+          return;
+        }
         if (moveOffset == .zero) return;
         final select = currentTool as Select;
         if (select.doneSelecting) {
@@ -828,6 +867,58 @@ class EditorState extends State<Editor> {
     });
 
     if (shouldSave) autosaveAfterDelay();
+  }
+
+  /// Replaces the selected handwriting with an equation.
+  Future<void> _convertSelectionToMath() async {
+    final select = Select.currentSelect;
+    if (currentTool != select || !select.doneSelecting) return;
+    if (coreInfo.readOnly) return;
+
+    final pageIndex = select.selectResult.pageIndex;
+    final color = select.getDominantStrokeColor() ?? Colors.black;
+    final strokes = select.selectResult.strokes
+        .where((stroke) => stroke.toolId != .highlighter && !stroke.isEmpty)
+        .toList();
+    final inkBounds = inkBoundsOf(strokes);
+    if (inkBounds == null) return;
+
+    final math = await showConvertToMathDialog(
+      context,
+      strokes: strokes,
+      color: color,
+    );
+    if (math == null || !mounted) return;
+
+    final fitted = applyBoxFit(.contain, math.size, inkBounds.size).destination;
+    final page = coreInfo.pages[pageIndex];
+    final image = PngEditorImage(
+      id: coreInfo.nextImageId++,
+      extension: '.png',
+      imageProvider: MemoryImage(math.png),
+      pageIndex: pageIndex,
+      pageSize: page.size,
+      onMoveImage: onMoveImage,
+      onDeleteImage: onDeleteImage,
+      onMiscChange: autosaveAfterDelay,
+      onLoad: () => setState(() {}),
+      assetCache: coreInfo.assetCache,
+      dstRect: Alignment.centerLeft.inscribe(fitted, inkBounds),
+    );
+
+    setState(() {
+      for (final stroke in strokes) page.strokes.remove(stroke);
+      page.images.add(image);
+      select.unselect();
+      history.recordChange(
+        HistoricReplace(
+          removed: HistoricDelete(strokes: strokes, images: const []),
+          added: HistoricAdd(strokes: const [], images: [image]),
+        ),
+      );
+    });
+    page.redrawStrokes();
+    autosaveAfterDelay();
   }
 
   void onInteractionEnd(ScaleEndDetails details) {
@@ -1572,6 +1663,7 @@ class EditorState extends State<Editor> {
               autosaveAfterDelay();
             });
           },
+          convertToMath: _convertSelectionToMath,
           setColor: (color) {
             setState(() {
               stows.recentColors.save(color);

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:saber/components/canvas/_stroke.dart';
 import 'package:saber/components/canvas/image/editor_image.dart';
 import 'package:saber/data/editor/page.dart';
+import 'package:saber/math/selection_geometry.dart';
 import 'package:sbn/canvas_background_pattern.dart';
 import 'package:sbn/change.dart';
 
@@ -188,6 +189,26 @@ class const HistoricMove({
     images: images,
     offset: .fromLTRB(-offset.left, -offset.top, -offset.right, -offset.bottom),
   );
+}
+
+/// Strokes or images were resized.
+class const HistoricResize({
+  required final SelectionGeometry before,
+  required final SelectionGeometry after,
+}) extends Historic {
+  @override
+  HistoricResize reverse() => .new(before: after, after: before);
+}
+
+/// Some strokes and images were swapped for others in a single step,
+/// e.g. handwriting was converted to an equation.
+class const HistoricReplace({
+  required final HistoricDelete removed,
+  required final HistoricAdd added,
+}) extends Historic {
+  @override
+  HistoricReplace reverse() =>
+      .new(removed: added.reverse(), added: removed.reverse());
 }
 
 /// A [page] was inserted at [pageIndex].
