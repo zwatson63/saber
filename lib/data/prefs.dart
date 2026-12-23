@@ -137,6 +137,17 @@ class Stows {
     true,
     volatile: !_isOnMainIsolate,
   );
+  /// Whether to work out sums as they're written.
+  final mathAutoSolve = PlainStow(
+    'mathAutoSolve',
+    false,
+    volatile: !_isOnMainIsolate,
+  );
+  final mathUseDegrees = PlainStow(
+    'mathUseDegrees',
+    true,
+    volatile: !_isOnMainIsolate,
+  );
   final editorAutoInvert = PlainStow(
     'editorAutoInvert',
     true,

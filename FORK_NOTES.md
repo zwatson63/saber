@@ -1,7 +1,8 @@
 # Saber Math fork notes
 
 Personal fork of [Saber](https://github.com/saber-notes/saber) (GPL-3.0) that
-resizes selections and converts handwritten maths to equations on the device.
+resizes selections, converts handwritten maths to equations and works out sums,
+all on the device.
 
 To merge upstream updates: `git fetch upstream && git merge upstream/main`.
 
@@ -15,8 +16,10 @@ To merge upstream updates: `git fetch upstream && git merge upstream/main`.
 | `README.md` | Says that this is an unofficial fork |
 | `pubspec.yaml` | `flutter_math_fork` and `flutter_onnxruntime` |
 | `lib/components/canvas/_canvas_painter.dart` | Draws the resize handle |
-| `lib/components/toolbar/selection_bar.dart` | "Convert to Math" button |
-| `lib/components/toolbar/toolbar.dart` | Passes the button's callback through |
+| `lib/components/canvas/canvas.dart` | Shows answers over the page |
+| `lib/components/toolbar/selection_bar.dart` | "Calculate" and "Convert to Math" buttons |
+| `lib/components/toolbar/toolbar.dart` | Passes the buttons' callbacks through, and the "Calculate as I write" button |
+| `lib/data/prefs.dart` | Two calculator settings |
 | `lib/data/editor/editor_history.dart` | `HistoricResize` and `HistoricReplace` |
 | `lib/data/sentry/sentry_init.dart` | Never sends crash reports to Saber's developer |
 | `lib/pages/editor/editor.dart` | Handle dragging, undo, and replacing the ink |
@@ -29,6 +32,11 @@ To merge upstream updates: `git fetch upstream && git merge upstream/main`.
 | `lib/math/ink_features.dart` | Prepares strokes for the model (port of InkTeX's MIT-licensed Python) |
 | `lib/math/math_recognizer.dart` | Downloads and runs the model |
 | `lib/math/convert_to_math_dialog.dart` | Preview and edit dialog |
+| `lib/math/calculator.dart` | Scientific calculator that reads LaTeX, with exact fractions |
+| `lib/math/ink_lines.dart` | Finds handwritten equals signs and the maths beside them |
+| `lib/math/live_calculator.dart` | Works out sums as they're written |
+| `lib/math/math_answer_overlay.dart` | Draws the faint answers |
+| `lib/math/calculate_dialog.dart` | Shows the reading and the answer |
 | `test/math/`, `integration_test/` | Tests; the integration test runs the real model |
 | `.github/workflows/math-fork.yml` | Builds and tests every push to `math-convert` |
 

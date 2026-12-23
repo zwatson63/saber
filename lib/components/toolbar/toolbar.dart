@@ -49,6 +49,8 @@ class Toolbar extends StatefulWidget {
     required this.duplicateSelection,
     required this.deleteSelection,
     this.convertToMath,
+    this.calculate,
+    this.toggleAutoSolve,
     required this.exportAsSba,
     required this.exportAsPdf,
     required this.exportAsPng,
@@ -78,6 +80,8 @@ class Toolbar extends StatefulWidget {
   final VoidCallback duplicateSelection;
   final VoidCallback deleteSelection;
   final VoidCallback? convertToMath;
+  final VoidCallback? calculate;
+  final VoidCallback? toggleAutoSolve;
 
   final Future Function(BuildContext)? exportAsSba;
   final Future Function(BuildContext)? exportAsPdf;
@@ -245,6 +249,7 @@ class _ToolbarState extends State<Toolbar> {
                 duplicateSelection: widget.duplicateSelection,
                 deleteSelection: widget.deleteSelection,
                 convertToMath: widget.convertToMath,
+                calculate: widget.calculate,
               ),
             },
           );
@@ -431,6 +436,18 @@ class _ToolbarState extends State<Toolbar> {
                       : null,
                 ),
               ),
+              if (widget.toggleAutoSolve != null)
+                ValueListenableBuilder(
+                  valueListenable: stows.mathAutoSolve,
+                  builder: (context, value, child) => ToolbarIconButton(
+                    tooltip: 'Calculate as I write',
+                    selected: value,
+                    enabled: !widget.readOnly,
+                    onPressed: widget.toggleAutoSolve,
+                    padding: buttonPadding,
+                    child: const Icon(Icons.calculate_outlined),
+                  ),
+                ),
               ToolbarIconButton(
                 tooltip: t.editor.pens.laserPointer,
                 selected:

@@ -7,12 +7,14 @@ class SelectionBar extends StatelessWidget {
   final VoidCallback duplicateSelection;
   final VoidCallback deleteSelection;
   final VoidCallback? convertToMath;
+  final VoidCallback? calculate;
 
   const new({
     super.key,
     required this.duplicateSelection,
     required this.deleteSelection,
     this.convertToMath,
+    this.calculate,
   });
 
   @override
@@ -33,6 +35,17 @@ class SelectionBar extends StatelessWidget {
             cupertinoIcon: CupertinoIcons.doc_on_clipboard,
           ),
         ),
+        if (calculate != null)
+          IconButton(
+            onPressed: calculate,
+            style: TextButton.styleFrom(
+              foregroundColor: ColorScheme.of(context).secondary,
+              backgroundColor: Colors.transparent,
+              shape: const CircleBorder(),
+            ),
+            tooltip: 'Calculate',
+            icon: const Icon(Icons.calculate_outlined),
+          ),
         if (convertToMath != null)
           IconButton(
             onPressed: convertToMath,

@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - math-convert
+      - calculator
 
 permissions:
   contents: read

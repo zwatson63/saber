@@ -9,6 +9,7 @@ import 'package:saber/data/editor/page.dart';
 import 'package:saber/data/tools/_tool.dart';
 import 'package:saber/data/tools/pen.dart';
 import 'package:saber/data/tools/select.dart';
+import 'package:saber/math/math_answer_overlay.dart';
 import 'package:sbn/tool_id.dart';
 
 class Canvas extends StatelessWidget {
@@ -114,20 +115,23 @@ class Canvas extends StatelessWidget {
                     strokeStyle: _getOnyxTool(currentTool),
                     strokeColor: _getOnyxColor(),
                     strokeWidth: _getOnyxWidth(),
-                    child: InnerCanvas(
-                      key: page.innerCanvasKey,
-                      pageIndex: pageIndex,
-                      redrawPageListenable: page,
-                      width: page.size.width,
-                      height: page.size.height,
-                      textEditing: textEditing,
-                      coreInfo: coreInfo,
-                      currentStroke: currentStroke,
-                      currentStrokeDetectedShape: currentStrokeDetectedShape,
-                      currentSelection: currentSelection,
-                      setAsBackground: setAsBackground,
-                      currentToolIsSelect: currentTool.toolId == ToolId.select,
-                      currentScale: currentScale,
+                    child: MathAnswerOverlay(
+                      page: page,
+                      child: InnerCanvas(
+                        key: page.innerCanvasKey,
+                        pageIndex: pageIndex,
+                        redrawPageListenable: page,
+                        width: page.size.width,
+                        height: page.size.height,
+                        textEditing: textEditing,
+                        coreInfo: coreInfo,
+                        currentStroke: currentStroke,
+                        currentStrokeDetectedShape: currentStrokeDetectedShape,
+                        currentSelection: currentSelection,
+                        setAsBackground: setAsBackground,
+                        currentToolIsSelect: currentTool.toolId == ToolId.select,
+                        currentScale: currentScale,
+                      ),
                     ),
                   ),
                 )

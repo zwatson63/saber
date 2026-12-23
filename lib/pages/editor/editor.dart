@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show max, min;
 import 'dart:typed_data';
 
 import 'package:collapsible/collapsible.dart';
@@ -48,7 +49,10 @@ import 'package:saber/data/tools/pencil.dart';
 import 'package:saber/data/tools/select.dart';
 import 'package:saber/data/tools/shape_pen.dart';
 import 'package:saber/i18n/strings.g.dart';
+import 'package:saber/math/calculate_dialog.dart';
 import 'package:saber/math/convert_to_math_dialog.dart';
+import 'package:saber/math/ink_lines.dart';
+import 'package:saber/math/live_calculator.dart';
 import 'package:saber/math/selection_geometry.dart';
 import 'package:saber/pages/home/whiteboard.dart';
 import 'package:sbn/change.dart';
@@ -342,6 +346,16 @@ class EditorState extends State<Editor> {
     }
   }
 
+  late final _liveCalculator = LiveCalculator(
+    onTap: (page, answer) => _showCalculation(
+      page: page,
+      latex: answer.latex,
+      ink: answer.strokes,
+      beside: answer.sign.bounds,
+      size: answer.size,
+    ),
+  );
+
   void undo([Historic? historic]) {
     if (historic == null) {
       if (!history.canUndo) return;
@@ -497,6 +511,7 @@ class EditorState extends State<Editor> {
 
     if (mounted) setState(() {});
 
+    for (final page in coreInfo.pages) _liveCalculator.onInkChanged(page);
     autosaveAfterDelay();
   }
 
@@ -792,6 +807,7 @@ class EditorState extends State<Editor> {
     }
     final page = coreInfo.pages[dragPageIndex!];
     bool shouldSave = true;
+    Stroke? addedStroke;
     setState(() {
       if (currentTool is Pen) {
         final newStroke = (currentTool as Pen).onDragEnd();
@@ -806,6 +822,7 @@ class EditorState extends State<Editor> {
 
         createPage(newStroke.pageIndex);
         page.insertStroke(newStroke);
+        addedStroke = newStroke;
         history.recordChange(HistoricAdd(strokes: [newStroke], images: []));
       } else if (currentTool is Eraser) {
         final erased = (currentTool as Eraser).onDragEnd();
@@ -866,7 +883,104 @@ class EditorState extends State<Editor> {
       }
     });
 
-    if (shouldSave) autosaveAfterDelay();
+    if (shouldSave) {
+      _liveCalculator.onInkChanged(page, added: addedStroke);
+      autosaveAfterDelay();
+    }
+  }
+
+  Future<void> _toggleAutoSolve() async {
+    if (!stows.mathAutoSolve.value) {
+      final isReady = await ensureMathModel(context);
+      if (!isReady || !mounted) return;
+    }
+    stows.mathAutoSolve.value = !stows.mathAutoSolve.value;
+    for (final page in coreInfo.pages) _liveCalculator.onInkChanged(page);
+  }
+
+  Future<void> _calculateSelection() async {
+    final select = Select.currentSelect;
+    if (currentTool != select || !select.doneSelecting) return;
+    if (coreInfo.readOnly) return;
+
+    final page = coreInfo.pages[select.selectResult.pageIndex];
+    final strokes = select.selectResult.strokes
+        .where((stroke) => stroke.toolId != .highlighter && !stroke.isEmpty)
+        .toList();
+    final bounds = inkBoundsOf(strokes);
+    if (bounds == null) return;
+    if (!await ensureMathModel(context) || !mounted) return;
+
+    final lines = InkLines(strokes);
+    final sign = lines.equalsSigns
+        .where((sign) => lines.after(sign).isEmpty)
+        .lastOrNull;
+    await _showCalculation(
+      page: page,
+      ink: strokes,
+      beside: sign?.bounds ?? bounds,
+      size: sign != null
+          ? lines.sizeAt(sign)
+          : bounds.height.clamp(15, 40).toDouble(),
+      needsEqualsSign: sign == null,
+    );
+  }
+
+  /// Shows a calculation, and lets the user add its answer to the page.
+  /// If [latex] is null, [ink] is read first.
+  Future<void> _showCalculation({
+    required EditorPage page,
+    String? latex,
+    required List<Stroke> ink,
+    required Rect beside,
+    required double size,
+    bool needsEqualsSign = false,
+  }) async {
+    if (coreInfo.readOnly || ink.isEmpty) return;
+    final answer = await showCalculateDialog(
+      context,
+      readInk: () async => latex ?? await LiveCalculator.recognizeStrokes(ink),
+      readValues: () => _liveCalculator.valuesOn(page),
+      color: ink.last.color,
+      needsEqualsSign: needsEqualsSign,
+    );
+    if (answer == null || !mounted) return;
+    final pageIndex = coreInfo.pages.indexOf(page);
+    if (pageIndex < 0) return;
+
+    final left = beside.right + size * 0.3;
+    final room = max(size, page.size.width - left);
+    final scale = min(
+      size / (CalculateDialog.fontSize * CalculateDialog.digitHeight),
+      room / answer.size.width,
+    );
+    final image = PngEditorImage(
+      id: coreInfo.nextImageId++,
+      extension: '.png',
+      imageProvider: MemoryImage(answer.png),
+      pageIndex: pageIndex,
+      pageSize: page.size,
+      onMoveImage: onMoveImage,
+      onDeleteImage: onDeleteImage,
+      onMiscChange: autosaveAfterDelay,
+      onLoad: () => setState(() {}),
+      newImage: false,
+      assetCache: coreInfo.assetCache,
+      dstRect: .fromLTWH(
+        left,
+        beside.center.dy - answer.size.height * scale / 2,
+        answer.size.width * scale,
+        answer.size.height * scale,
+      ),
+    );
+    setState(() {
+      page.images.add(image);
+      Select.currentSelect.unselect();
+      history.recordChange(HistoricAdd(strokes: const [], images: [image]));
+      _liveCalculator.hideAnswer(page, ink);
+    });
+    page.redrawStrokes();
+    autosaveAfterDelay();
   }
 
   /// Replaces the selected handwriting with an equation.
@@ -1664,6 +1778,8 @@ class EditorState extends State<Editor> {
             });
           },
           convertToMath: _convertSelectionToMath,
+          calculate: _calculateSelection,
+          toggleAutoSolve: _toggleAutoSolve,
           setColor: (color) {
             setState(() {
               stows.recentColors.save(color);
@@ -2188,6 +2304,7 @@ class EditorState extends State<Editor> {
 
     DynamicMaterialApp.removeFullscreenListener(_setState);
 
+    _liveCalculator.dispose();
     _delayedSaveTimer?.cancel();
     _watchServerTimer?.cancel();
     _lastSeenPointerCountTimer?.cancel();
