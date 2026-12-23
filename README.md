@@ -8,6 +8,8 @@
 > - **Resize a selection:** lasso your writing and drag the round handle.
 > - **Convert to Math:** turn handwritten equations into typeset ones on your device.
 >
+> **[Download Saber Math for Android](https://github.com/zwatson63/saber/releases/latest)**. It installs beside the official app.
+>
 > The code is GPL-3.0, like Saber. The maths model ([InkTeX](https://github.com/Wosca/inktex) v4-Mini)
 > is downloaded separately on first use and is licensed for **non-commercial use only** (CC BY-NC-SA 4.0).
 >
