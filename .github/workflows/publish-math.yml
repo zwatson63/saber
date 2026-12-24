@@ -1,0 +1,141 @@
+name: Publish Saber Math
+
+# Started by a person, from the Actions tab.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-math
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.find.outputs.sha }}
+      version: ${{ steps.find.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: math-convert
+          persist-credentials: false
+
+      - id: find
+        name: Check that the tests passed and the version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          version=$(tr -d '[:space:]' < MATH_VERSION)
+          passed=$(gh run list -R "$GITHUB_REPOSITORY" --workflow math-fork.yml --commit "$sha" --status success --json databaseId --jq length)
+          if [ "$passed" = 0 ]; then
+            echo "::error::The tests haven't passed on the latest version yet. Wait for them, then try again."
+            exit 1
+          fi
+          if gh release view "math-v$version" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::Version $version is already published."
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # Keeps a copy of the exact model that the app was tested with.
+  model:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: model-inktex-v4-mini-1
+      FILE: inktex-v4-mini-onnx-int8.zip
+      SHA256: fc4b95b49ff613b8cc383b80b2db237a8e705ef53eac3c4c307fd781788718a2
+    steps:
+      - name: Publish the model if it isn't already
+        run: |
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Already published"
+            exit 0
+          fi
+          curl -fsSL -o "$FILE" "https://github.com/Wosca/inktex/releases/download/v0.8.0-inktex-v4-mini/$FILE"
+          if ! echo "$SHA256  $FILE" | sha256sum -c -; then
+            echo "::warning::The author has replaced the model again, so it wasn't copied. Ask for the new one to be tested."
+            exit 0
+          fi
+          cat > notes.md <<'NOTES'
+          **This isn't the app.** It's the handwriting model that Saber Math downloads the first time you use its maths features. [Get the app here](https://github.com/zwatson63/saber/releases/latest).
+
+          This is an unmodified copy of **InkTeX v4-Mini** (INT8 ONNX) by Oscar Laredo, from [Wosca/inktex](https://github.com/Wosca/inktex/releases/tag/v0.8.0-inktex-v4-mini). It's kept here so that the app always gets the exact file it was tested with.
+
+          **Licence:** [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). It's for **non-commercial use only**, and copies must credit the author and keep the same licence. This is separate from the app's GPL-3.0 licence. The author hasn't endorsed this app.
+          NOTES
+          gh release create "$TAG" "$FILE" -R "$GITHUB_REPOSITORY" --target math-convert --latest=false --title "Handwriting model (InkTeX v4-Mini)" --notes-file notes.md
+
+  app:
+    needs: [check, model]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      SHA: ${{ needs.check.outputs.sha }}
+      # The public fingerprint of the key that releases are signed with
+      CERT_SHA256: bb45791a853e60724273f610c39e64f58fdaa6e619bd20e02bc8081f4126ef33
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          persist-credentials: false
+
+      - name: Unpack the signing key
+        env:
+          MATH_SIGNING: ${{ secrets.MATH_SIGNING }}
+        run: |
+          if [ -z "$MATH_SIGNING" ]; then
+            echo "::error::The MATH_SIGNING secret is missing"
+            exit 1
+          fi
+          echo "$MATH_SIGNING" | base64 -di | tar x -C android
+          test -f android/key.properties
+
+      - uses: "./.github/shared_workflows/install_apt_dependencies"
+
+      - uses: adil192/setup-flutter-submodule@v3
+        with:
+          flutter-path: submodules/flutter
+
+      - name: Setup Android build tools
+        run: |
+          ANDROID_NDK=/usr/local/lib/android/sdk/ndk/29.0.14206865
+          echo "ANDROID_NDK=$ANDROID_NDK" >> $GITHUB_ENV
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK" >> $GITHUB_ENV
+          echo "ANDROID_NDK_ROOT=$ANDROID_NDK" >> $GITHUB_ENV
+          echo "JAVA_HOME=$JAVA_HOME_25_X64" >> $GITHUB_ENV
+
+      - run: flutter config --no-cli-animations
+
+      - run: flutter pub get
+
+      - run: flutter build apk --release --target-platform android-arm,android-arm64 --dart-define=UPDATE_CHECK=false
+
+      - name: Check the APK's identity and signature
+        run: |
+          mv build/app/outputs/flutter-apk/app-release.apk "Saber-Math-$VERSION.apk"
+          tools=$(ls -d /usr/local/lib/android/sdk/build-tools/*/ | sort -V | tail -1)
+          "$tools/aapt2" dump badging "Saber-Math-$VERSION.apk" | grep "name='com.adilhanney.saber.mathfork'"
+          "$tools/apksigner" verify --print-certs "Saber-Math-$VERSION.apk" | tee certs.txt
+          grep -qi "$CERT_SHA256" certs.txt
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "math-v$VERSION" "Saber-Math-$VERSION.apk" \
+            --repo "$GITHUB_REPOSITORY" --target "$SHA" --latest \
+            --title "Saber Math $VERSION" --notes-file RELEASE_NOTES.md
