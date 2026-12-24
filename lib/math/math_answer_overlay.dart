@@ -43,7 +43,13 @@ class MathAnswerOverlay extends StatelessWidget {
                         child: InvertWidget(
                           invert: invert,
                           child: Math.tex(
-                            answer.calculation?.value.toLatex() ?? '?',
+                            switch (answer.calculation?.value.toLatex()) {
+                              null => '?',
+                              // Ask the user to tap and check it
+                              final value when answer.reading.isUnsure =>
+                                '$value\\;?',
+                              final value => value,
+                            },
                             textStyle: TextStyle(
                               fontSize: answer.size / digitHeight,
                               color: answer.strokes.last.color.withValues(

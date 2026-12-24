@@ -12,6 +12,7 @@ import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:saber/math/ink_features.dart';
+import 'package:saber/math/sum_reader.dart';
 
 /// Turns handwritten maths into LaTeX on this device.
 ///
@@ -29,12 +30,6 @@ abstract final class MathRecognizer {
     'v0.8.0-inktex-v4-mini/$_folderName.zip',
   );
   static const downloadSizeMb = 125;
-
-  static const _bos = 1, _eos = 3;
-  static const _specialTokens = 5;
-  static const _layers = 4, _heads = 8, _headDim = 64;
-  static const _styleDim = 64;
-  static const _maxTokens = 256;
 
   /// The model is large, so free its memory when it hasn't been used for this long.
   static const _idleTimeout = Duration(minutes: 2);
@@ -136,14 +131,31 @@ abstract final class MathRecognizer {
 
   /// Converts [strokes] to LaTeX. Returns an empty string if there's no ink.
   static Future<String> recognize(List<List<InkPoint>> strokes) =>
+      _use((reader) async => tokensToLatex(await reader.read(strokes)));
+
+  /// Reads a sum that has no equals sign in it, taking extra care not to
+  /// miss anything.
+  static Future<InkReading> recognizeSum(List<List<InkPoint>> strokes) =>
+      _use((_) async {
+        // ÷ is easily mistaken for =
+        final reader = _ModelReader(banned: const {'='});
+        try {
+          final (tokens, isUnsure) = await SumReader(reader).read(strokes);
+          return InkReading(tokensToLatex(tokens), isUnsure: isUnsure);
+        } finally {
+          await reader.dispose();
+        }
+      });
+
+  static Future<T> _use<T>(Future<T> Function(_ModelReader reader) job) =>
       _enqueue(() async {
         _idleTimer?.cancel();
+        final reader = _ModelReader();
         try {
-          final features = await Isolate.run(() => InkFeatures.from(strokes));
-          if (features == null) return '';
           await _load();
-          return await _decode(features);
+          return await job(reader);
         } finally {
+          await reader.dispose();
           _idleTimer = Timer(_idleTimeout, () => _enqueue(_unload));
         }
       });
@@ -153,112 +165,6 @@ abstract final class MathRecognizer {
     final result = _queue.then((_) => job());
     _queue = result.then<void>((_) {}, onError: (_) {});
     return result;
-  }
-
-  static Future<String> _decode(InkFeatures features) async {
-    final n = features.chunkCount;
-    List<bool> toBools(Uint8List mask) => [for (final m in mask) m == 1];
-
-    final inputs = <String, OrtValue>{};
-    var encoded = <String, OrtValue>{};
-    var cache = <String, OrtValue>{};
-    try {
-      inputs['images'] = await OrtValue.fromList(features.image, [
-        1,
-        2,
-        192,
-        features.imageBucket,
-      ]);
-      inputs['image_widths'] = await OrtValue.fromList(
-        Int64List.fromList([features.imageWidth]),
-        [1],
-      );
-      inputs['chunk_points'] = await OrtValue.fromList(features.chunkPoints, [
-        1,
-        n,
-        8,
-        20,
-      ]);
-      inputs['chunk_point_mask'] = await OrtValue.fromList(
-        toBools(features.chunkPointMask),
-        [1, n, 8],
-      );
-      inputs['chunk_meta'] = await OrtValue.fromList(features.chunkMeta, [
-        1,
-        n,
-        10,
-      ]);
-      inputs['chunk_mask'] = await OrtValue.fromList(
-        toBools(features.chunkMask),
-        [1, n],
-      );
-      inputs['writer_style'] = await OrtValue.fromList(
-        Float32List(_styleDim),
-        [1, _styleDim],
-      );
-      encoded = await _encoder!.run(inputs);
-      await encoded.remove('memory')?.dispose();
-
-      for (int layer = 0; layer < _layers; layer++) {
-        for (final name in ['past_k_$layer', 'past_v_$layer']) {
-          cache[name] = await OrtValue.fromList(Float32List(0), [
-            1,
-            _heads,
-            0,
-            _headDim,
-          ]);
-        }
-      }
-
-      final result = <int>[];
-      int token = _bos;
-      for (int position = 0; position < _maxTokens - 1; position++) {
-        final tokenIds = await OrtValue.fromList(
-          Int64List.fromList([token]),
-          [1, 1],
-        );
-        final positionValue = await OrtValue.fromList(
-          Int64List.fromList([position]),
-          [1],
-        );
-        final Map<String, OrtValue> outputs;
-        try {
-          outputs = await _decoder!.run({
-            'token_ids': tokenIds,
-            'position': positionValue,
-            ...cache,
-            ...encoded,
-          });
-        } finally {
-          await tokenIds.dispose();
-          await positionValue.dispose();
-        }
-
-        final logitsValue = outputs.remove('logits')!;
-        final logits = await logitsValue.asFlattenedList();
-        await logitsValue.dispose();
-        await _disposeAll(cache);
-        cache = {
-          for (final MapEntry(:key, :value) in outputs.entries)
-            key.replaceFirst('new_', 'past_'): value,
-        };
-
-        token = 0;
-        for (int i = 1; i < logits.length; i++) {
-          if ((logits[i] as num) > (logits[token] as num)) token = i;
-        }
-        if (token == _eos) break;
-        result.add(token);
-      }
-      return tokensToLatex([
-        for (final id in result)
-          if (id >= _specialTokens) _tokens![id],
-      ]);
-    } finally {
-      await _disposeAll(inputs);
-      await _disposeAll(encoded);
-      await _disposeAll(cache);
-    }
   }
 
   static Future<void> _disposeAll(Map<String, OrtValue> values) async {
@@ -282,5 +188,195 @@ abstract final class MathRecognizer {
       previous = token;
     }
     return buffer.toString();
+  }
+}
+
+/// Runs the model. Remembers the ink that it saw last, because looking at it
+/// is the slowest part.
+class _ModelReader implements TokenReader {
+  new({this.banned = const {}});
+
+  /// Tokens that can't be in the ink.
+  final Set<String> banned;
+
+  static const _forwards = 1, _backwards = 2, _end = 3;
+  static const _specialTokens = 5;
+  static const _layers = 4, _heads = 8, _headDim = 64;
+  static const _styleDim = 64;
+  static const _maxTokens = 256;
+
+  static List<String> get _tokens => MathRecognizer._tokens!;
+
+  List<List<InkPoint>>? _ink;
+  var _encoded = <String, OrtValue>{};
+
+  Future<void> dispose() async {
+    _ink = null;
+    final encoded = _encoded;
+    _encoded = {};
+    await MathRecognizer._disposeAll(encoded);
+  }
+
+  /// Returns false if there's no ink.
+  Future<bool> _look(List<List<InkPoint>> strokes) async {
+    if (identical(_ink, strokes)) return true;
+    await dispose();
+    final features = await _featuresOf(strokes);
+    if (features == null) return false;
+    final n = features.chunkCount;
+    List<bool> toBools(Uint8List mask) => [for (final m in mask) m == 1];
+
+    final inputs = <String, OrtValue>{};
+    try {
+      Future<void> add(String name, dynamic data, List<int> shape) async =>
+          inputs[name] = await OrtValue.fromList(data, shape);
+      await add('images', features.image, [1, 2, 192, features.imageBucket]);
+      await add('image_widths', Int64List.fromList([features.imageWidth]), [1]);
+      await add('chunk_points', features.chunkPoints, [1, n, 8, 20]);
+      await add('chunk_point_mask', toBools(features.chunkPointMask), [
+        1,
+        n,
+        8,
+      ]);
+      await add('chunk_meta', features.chunkMeta, [1, n, 10]);
+      await add('chunk_mask', toBools(features.chunkMask), [1, n]);
+      await add('writer_style', Float32List(_styleDim), [1, _styleDim]);
+      _encoded = await MathRecognizer._encoder!.run(inputs);
+      await _encoded.remove('memory')?.dispose();
+      _ink = strokes;
+      return true;
+    } finally {
+      await MathRecognizer._disposeAll(inputs);
+    }
+  }
+
+  static Future<InkFeatures?> _featuresOf(List<List<InkPoint>> strokes) =>
+      Isolate.run(() => InkFeatures.from(strokes));
+
+  static Future<Map<String, OrtValue>> _emptyCache() async => {
+    for (int layer = 0; layer < _layers; layer++)
+      for (final name in ['past_k_$layer', 'past_v_$layer'])
+        name: await OrtValue.fromList(Float32List(0), [
+          1,
+          _heads,
+          0,
+          _headDim,
+        ]),
+  };
+
+  /// Returns the scores of every possible next token, for each of [ids].
+  Future<(List<dynamic>, Map<String, OrtValue>)> _step(
+    List<int> ids,
+    int position,
+    Map<String, OrtValue> cache,
+  ) async {
+    final tokenIds = await OrtValue.fromList(Int64List.fromList(ids), [
+      1,
+      ids.length,
+    ]);
+    final positionValue = await OrtValue.fromList(
+      Int64List.fromList([position]),
+      [1],
+    );
+    try {
+      final outputs = await MathRecognizer._decoder!.run({
+        'token_ids': tokenIds,
+        'position': positionValue,
+        ...cache,
+        ..._encoded,
+      });
+      final logitsValue = outputs.remove('logits')!;
+      final logits = await logitsValue.asFlattenedList();
+      await logitsValue.dispose();
+      return (
+        logits,
+        {
+          for (final MapEntry(:key, :value) in outputs.entries)
+            key.replaceFirst('new_', 'past_'): value,
+        },
+      );
+    } finally {
+      await tokenIds.dispose();
+      await positionValue.dispose();
+    }
+  }
+
+  @override
+  Future<List<String>> read(List<List<InkPoint>> strokes) =>
+      _readFrom(strokes, _forwards);
+
+  @override
+  Future<List<String>> readBackwards(List<List<InkPoint>> strokes) async {
+    final tokens = await _readFrom(strokes, _backwards);
+    return tokens.reversed.toList();
+  }
+
+  Future<List<String>> _readFrom(
+    List<List<InkPoint>> strokes,
+    int start,
+  ) async {
+    if (!await _look(strokes)) return [];
+    final bannedIds = {for (final token in banned) _tokens.indexOf(token)};
+    var cache = await _emptyCache();
+    try {
+      final result = <String>[];
+      int token = start;
+      for (int position = 0; position < _maxTokens - 1; position++) {
+        final (logits, newCache) = await _step([token], position, cache);
+        await MathRecognizer._disposeAll(cache);
+        cache = newCache;
+
+        token = 0;
+        for (int i = 1; i < logits.length; i++) {
+          if (bannedIds.contains(i)) continue;
+          if ((logits[i] as num) > (logits[token] as num)) token = i;
+        }
+        if (token == _end) break;
+        if (token >= _specialTokens) result.add(_tokens[token]);
+      }
+      return result;
+    } finally {
+      await MathRecognizer._disposeAll(cache);
+    }
+  }
+
+  @override
+  Future<double> score(
+    List<List<InkPoint>> strokes,
+    List<String> tokens,
+  ) async {
+    if (!await _look(strokes)) return double.negativeInfinity;
+    final ids = [for (final token in tokens) _tokens.indexOf(token)];
+    return await _scoreFrom(_forwards, ids) +
+        await _scoreFrom(_backwards, ids.reversed.toList());
+  }
+
+  /// The log-probability of reading exactly [ids].
+  Future<double> _scoreFrom(int start, List<int> ids) async {
+    final cache = await _emptyCache();
+    var newCache = <String, OrtValue>{};
+    try {
+      final List<dynamic> logits;
+      (logits, newCache) = await _step([start, ...ids], 0, cache);
+      final vocabulary = _tokens.length;
+      final expected = [...ids, _end];
+      double total = 0;
+      for (int i = 0; i < expected.length; i++) {
+        final row = i * vocabulary;
+        double highest = double.negativeInfinity;
+        for (int t = 0; t < vocabulary; t++) {
+          highest = max(highest, (logits[row + t] as num).toDouble());
+        }
+        double sum = 0;
+        for (int t = 0; t < vocabulary; t++) {
+          sum += exp((logits[row + t] as num) - highest);
+        }
+        total += (logits[row + expected[i]] as num) - highest - log(sum);
+      }
+      return total;
+    } finally {
+      await MathRecognizer._disposeAll(cache);
+      await MathRecognizer._disposeAll(newCache);
+    }
   }
 }

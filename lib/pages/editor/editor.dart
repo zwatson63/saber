@@ -44,6 +44,7 @@ import 'package:saber/data/tools/_tool.dart';
 import 'package:saber/data/tools/eraser.dart';
 import 'package:saber/data/tools/highlighter.dart';
 import 'package:saber/data/tools/laser_pointer.dart';
+import 'package:saber/data/tools/partial_eraser.dart';
 import 'package:saber/data/tools/pen.dart';
 import 'package:saber/data/tools/pencil.dart';
 import 'package:saber/data/tools/select.dart';
@@ -54,6 +55,7 @@ import 'package:saber/math/convert_to_math_dialog.dart';
 import 'package:saber/math/ink_lines.dart';
 import 'package:saber/math/live_calculator.dart';
 import 'package:saber/math/selection_geometry.dart';
+import 'package:saber/math/sum_reader.dart';
 import 'package:saber/pages/home/whiteboard.dart';
 import 'package:sbn/change.dart';
 import 'package:super_clipboard/super_clipboard.dart';
@@ -150,7 +152,7 @@ class EditorState extends State<Editor> {
       case .pencil:
         return Pencil.currentPencil;
       case .eraser:
-        return Eraser();
+        return PartialEraser.preferred;
       case .select:
         return Select.currentSelect;
       case .textEditing:
@@ -349,7 +351,7 @@ class EditorState extends State<Editor> {
   late final _liveCalculator = LiveCalculator(
     onTap: (page, answer) => _showCalculation(
       page: page,
-      latex: answer.latex,
+      reading: answer.reading,
       ink: answer.strokes,
       beside: answer.sign.bounds,
       size: answer.size,
@@ -604,6 +606,10 @@ class EditorState extends State<Editor> {
         dragPageIndex!,
         currentPressure,
       );
+    } else if (currentTool is PartialEraser) {
+      if ((currentTool as PartialEraser).eraseTo(position, page.strokes)) {
+        page.redrawStrokes();
+      }
     } else if (currentTool is Eraser) {
       for (final stroke in (currentTool as Eraser).checkForOverlappingStrokes(
         position,
@@ -658,6 +664,10 @@ class EditorState extends State<Editor> {
     if (currentTool is Pen) {
       (currentTool as Pen).onDragUpdate(position, currentPressure);
       page.redrawStrokes();
+    } else if (currentTool is PartialEraser) {
+      if ((currentTool as PartialEraser).eraseTo(position, page.strokes)) {
+        page.redrawStrokes();
+      }
     } else if (currentTool is Eraser) {
       for (final stroke in (currentTool as Eraser).checkForOverlappingStrokes(
         position,
@@ -825,14 +835,28 @@ class EditorState extends State<Editor> {
         addedStroke = newStroke;
         history.recordChange(HistoricAdd(strokes: [newStroke], images: []));
       } else if (currentTool is Eraser) {
-        final erased = (currentTool as Eraser).onDragEnd();
+        final partial = currentTool is PartialEraser
+            ? (currentTool as PartialEraser).finish()
+            : null;
+        final erased =
+            partial?.removed ?? (currentTool as Eraser).onDragEnd();
         if (stylusButtonWasPressed || stows.disableEraserAfterUse.value) {
           // restore previous tool
           stylusButtonWasPressed = false;
           currentTool = _lastNonEraserTool;
         }
         if (erased.isEmpty) return;
-        history.recordChange(HistoricDelete(strokes: erased, images: []));
+        final deletion = HistoricDelete(strokes: erased, images: []);
+        final pieces = partial?.pieces ?? const <Stroke>[];
+        history.recordChange(
+          pieces.isEmpty
+              ? deletion
+              : HistoricReplace(
+                  removed: deletion,
+                  added: HistoricAdd(strokes: pieces, images: []),
+                ),
+        );
+        if (partial != null) removeExcessPages();
       } else if (currentTool is Select) {
         final resize = _selectionResize;
         if (resize != null) {
@@ -917,7 +941,10 @@ class EditorState extends State<Editor> {
         .lastOrNull;
     await _showCalculation(
       page: page,
-      ink: strokes,
+      // The equals sign at the end isn't part of the sum
+      ink: sign == null || strokes.length <= 2
+          ? strokes
+          : strokes.where((stroke) => !sign.contains(stroke)).toList(),
       beside: sign?.bounds ?? bounds,
       size: sign != null
           ? lines.sizeAt(sign)
@@ -927,10 +954,10 @@ class EditorState extends State<Editor> {
   }
 
   /// Shows a calculation, and lets the user add its answer to the page.
-  /// If [latex] is null, [ink] is read first.
+  /// If [reading] is null, [ink] is read first.
   Future<void> _showCalculation({
     required EditorPage page,
-    String? latex,
+    InkReading? reading,
     required List<Stroke> ink,
     required Rect beside,
     required double size,
@@ -939,7 +966,8 @@ class EditorState extends State<Editor> {
     if (coreInfo.readOnly || ink.isEmpty) return;
     final answer = await showCalculateDialog(
       context,
-      readInk: () async => latex ?? await LiveCalculator.recognizeStrokes(ink),
+      readInk: () async =>
+          reading ?? await LiveCalculator.recognizeStrokes(ink),
       readValues: () => _liveCalculator.valuesOn(page),
       color: ink.last.color,
       needsEqualsSign: needsEqualsSign,
@@ -1063,7 +1091,7 @@ class EditorState extends State<Editor> {
     if (buttonIsPressed) {
       // button pressed while hovering, switch to Eraser
       if (currentTool is! Eraser) {
-        currentTool = Eraser();
+        currentTool = PartialEraser.preferred;
       }
     } else {
       // button was released while hovering, switch back to non-Eraser
@@ -1694,7 +1722,9 @@ class EditorState extends State<Editor> {
         child: Toolbar(
           readOnly: coreInfo.readOnly,
           setTool: (tool) {
-            if (tool is Eraser && currentTool is Eraser) {
+            if (tool is Eraser &&
+                currentTool is Eraser &&
+                PartialEraser.isSameEraser(tool, currentTool as Eraser)) {
               // setTool(Eraser) is a special case to toggle the eraser on/off
               tool = _lastNonEraserTool;
             }

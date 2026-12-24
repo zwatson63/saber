@@ -12,6 +12,7 @@ import 'package:saber/components/theming/adaptive_icon.dart';
 import 'package:saber/components/theming/dynamic_material_app.dart';
 import 'package:saber/components/theming/uni_icon.dart';
 import 'package:saber/components/toolbar/color_bar.dart';
+import 'package:saber/components/toolbar/eraser_bar.dart';
 import 'package:saber/components/toolbar/export_bar.dart';
 import 'package:saber/components/toolbar/pen_modal.dart';
 import 'package:saber/components/toolbar/selection_bar.dart';
@@ -24,6 +25,7 @@ import 'package:saber/data/tools/_tool.dart';
 import 'package:saber/data/tools/eraser.dart';
 import 'package:saber/data/tools/highlighter.dart';
 import 'package:saber/data/tools/laser_pointer.dart';
+import 'package:saber/data/tools/partial_eraser.dart';
 import 'package:saber/data/tools/pen.dart';
 import 'package:saber/data/tools/pencil.dart';
 import 'package:saber/data/tools/select.dart';
@@ -158,8 +160,8 @@ class _ToolbarState extends State<Toolbar> {
   }
 
   void toggleEraser() {
-    toolOptionsType.value = .hide;
-    widget.setTool(Eraser()); // this toggles eraser
+    toolOptionsType.value = widget.currentTool is Eraser ? .hide : .eraser;
+    widget.setTool(PartialEraser.preferred); // this toggles eraser
   }
 
   void toggleColorOptions() {
@@ -203,6 +205,9 @@ class _ToolbarState extends State<Toolbar> {
       toolOptionsType.value = Select.currentSelect.doneSelecting
           ? .select
           : .hide;
+    } else if (toolOptionsType.value == .eraser &&
+        widget.currentTool is! Eraser) {
+      toolOptionsType.value = .hide;
     }
 
     final bars = <Widget>[
@@ -245,6 +250,7 @@ class _ToolbarState extends State<Toolbar> {
                 getTool: () => Pencil.currentPencil,
                 setTool: widget.setTool,
               ),
+              .eraser => EraserBar(setEraser: widget.setTool),
               .select => SelectionBar(
                 duplicateSelection: widget.duplicateSelection,
                 deleteSelection: widget.deleteSelection,
@@ -592,4 +598,4 @@ class _ToolbarState extends State<Toolbar> {
   }
 }
 
-enum ToolOptions { hide, pen, highlighter, pencil, select }
+enum ToolOptions { hide, pen, highlighter, pencil, eraser, select }

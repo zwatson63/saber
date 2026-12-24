@@ -51,7 +51,7 @@ jobs:
 
       - name: Test the fork's features
         run: |
-          tests="test/editor_history_test.dart test/stroke_shift_test.dart test/stroke_circle_test.dart test/stroke_rectangle_test.dart"
+          tests="test/editor_history_test.dart test/stroke_shift_test.dart test/stroke_circle_test.dart test/stroke_rectangle_test.dart test/editor_undo_redo_test.dart test/disable_eraser_after_use_test.dart test/partial_eraser_test.dart"
           if [ -d test/math ]; then tests="$tests test/math"; fi
           flutter test --no-pub $tests
 

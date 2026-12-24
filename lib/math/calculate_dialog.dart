@@ -9,6 +9,7 @@ import 'package:saber/data/prefs.dart';
 import 'package:saber/math/calculator.dart';
 import 'package:saber/math/live_calculator.dart';
 import 'package:saber/math/math_recognizer.dart';
+import 'package:saber/math/sum_reader.dart';
 
 /// A picture of an answer to put on the page.
 class const AnswerImage({
@@ -18,7 +19,7 @@ class const AnswerImage({
 
 Future<AnswerImage?> showCalculateDialog(
   BuildContext context, {
-  required Future<String> Function() readInk,
+  required Future<InkReading> Function() readInk,
   required Future<Map<String, CalcNumber>> Function() readValues,
   required Color color,
   bool needsEqualsSign = false,
@@ -42,7 +43,7 @@ class CalculateDialog extends StatefulWidget {
     this.needsEqualsSign = false,
   });
 
-  final Future<String> Function() readInk;
+  final Future<InkReading> Function() readInk;
   final Future<Map<String, CalcNumber>> Function() readValues;
   final Color color;
 
@@ -64,6 +65,7 @@ class _CalculateDialogState extends State<CalculateDialog> {
   final _answerKey = GlobalKey();
   final _controller = TextEditingController();
   var _isReading = true;
+  var _isUnsure = false;
   var _showFraction = false;
   Map<String, CalcNumber>? _values;
   Calculation? _calculation;
@@ -85,20 +87,21 @@ class _CalculateDialogState extends State<CalculateDialog> {
   }
 
   Future<void> _read() async {
-    String latex = '';
+    var reading = const InkReading('');
     String? error;
     try {
-      latex = await widget.readInk();
+      reading = await widget.readInk();
     } catch (e, st) {
       log.severe('Could not read the ink', e, st);
       error = "Couldn't read this. You can type it above.";
     }
     if (!mounted) return;
-    _controller.text = latex;
+    _controller.text = reading.latex;
     if (error == null) await _calculate();
     if (!mounted) return;
     setState(() {
       _isReading = false;
+      _isUnsure = reading.isUnsure;
       _error ??= error;
     });
     _controller.addListener(_calculate);
@@ -182,6 +185,8 @@ class _CalculateDialogState extends State<CalculateDialog> {
                       onErrorFallback: (_) => Text(reading),
                     ),
                   ),
+                  if (_isUnsure)
+                    const Text('Some of this was hard to read. Please check it.'),
                   const SizedBox(height: 12),
                   TextField(
                     controller: _controller,

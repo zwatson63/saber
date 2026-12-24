@@ -10,6 +10,7 @@ import 'package:saber/math/calculator.dart';
 import 'package:saber/math/ink_lines.dart';
 import 'package:saber/math/math_recognizer.dart';
 import 'package:saber/math/selection_geometry.dart';
+import 'package:saber/math/sum_reader.dart';
 
 /// An answer shown beside a handwritten equals sign.
 class const MathAnswer({
@@ -18,8 +19,7 @@ class const MathAnswer({
   /// The strokes that were worked out, without the equals sign.
   required final List<Stroke> strokes,
 
-  /// What the handwriting was read as.
-  required final String latex,
+  required final InkReading reading,
 
   /// How tall the writing is.
   required final double size,
@@ -38,7 +38,7 @@ class MathAnswers extends ValueNotifier<List<MathAnswer>> {
   void Function(MathAnswer answer)? onTap;
 }
 
-typedef InkRecognizer = Future<String> Function(List<Stroke> strokes);
+typedef InkRecognizer = Future<InkReading> Function(List<Stroke> strokes);
 
 /// Works out sums as they're written.
 class LiveCalculator {
@@ -57,13 +57,17 @@ class LiveCalculator {
   final _changed = <Stroke>{};
 
   /// What each `m = 5` line was read as, to avoid reading it again.
-  final _lines = Expando<(List<Stroke>, String)>();
+  final _lines = Expando<(List<Stroke>, InkReading)>();
 
-  static Future<String> recognizeStrokes(List<Stroke> strokes) =>
-      MathRecognizer.recognize([
-        for (final stroke in strokes)
-          [for (final p in inkPointsOf(stroke)) Point(p.dx, p.dy)],
-      ]);
+  static Future<InkReading> recognizeStrokes(List<Stroke> strokes) async {
+    final points = [
+      for (final stroke in strokes)
+        [for (final p in inkPointsOf(stroke)) Point(p.dx, p.dy)],
+    ];
+    return InkLines(strokes).equalsSigns.isEmpty
+        ? await MathRecognizer.recognizeSum(points)
+        : InkReading(await MathRecognizer.recognize(points));
+  }
 
   void dispose() {
     _isDisposed = true;
@@ -104,7 +108,7 @@ class LiveCalculator {
               : MathAnswer(
                   sign: sign,
                   strokes: answer.strokes,
-                  latex: answer.latex,
+                  reading: answer.reading,
                   size: lines.sizeAt(sign),
                   calculation: answer.calculation,
                 ),
@@ -200,7 +204,8 @@ class LiveCalculator {
     EqualsSign sign,
     List<Stroke> strokes,
   ) async {
-    final latex = await _read(sign.top, strokes);
+    final reading = await _read(sign.top, strokes);
+    final latex = reading.latex;
     Calculation? calculation;
     try {
       calculation = await calculateWith(values._lookUp(sign), latex);
@@ -213,18 +218,18 @@ class LiveCalculator {
     return MathAnswer(
       sign: sign,
       strokes: strokes,
-      latex: latex,
+      reading: reading,
       size: values.lines.sizeAt(sign),
       calculation: calculation,
     );
   }
 
-  Future<String> _read(Stroke key, List<Stroke> strokes) async {
+  Future<InkReading> _read(Stroke key, List<Stroke> strokes) async {
     final known = _lines[key];
     if (known != null && listEquals(known.$1, strokes)) return known.$2;
-    final latex = await recognizeInk(strokes);
-    _lines[key] = (strokes, latex);
-    return latex;
+    final reading = await recognizeInk(strokes);
+    _lines[key] = (strokes, reading);
+    return reading;
   }
 
   /// Calculates [latex], only reading the page's values if it needs them.
@@ -268,7 +273,7 @@ class _Values {
           if (name.isEmpty || name.length > _longestName || value.isEmpty) {
             continue;
           }
-          final latex = await calculator._read(other.top, [
+          final InkReading(:latex) = await calculator._read(other.top, [
             ...name,
             other.top,
             other.bottom,

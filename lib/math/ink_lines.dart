@@ -44,7 +44,8 @@ class InkLines {
           max(ink.bounds.height, ink.bounds.width / 2),
     ]..sort();
     if (sizes.isEmpty) return width;
-    return sizes[sizes.length ~/ 2].clamp(width * 0.5, width * 3);
+    // Operators and dots are small, so the middle one would be too low
+    return sizes[(sizes.length * 0.75).floor()].clamp(width * 0.5, width * 3);
   }
 
   static double _gap(Rect a, Rect b) =>
@@ -80,13 +81,16 @@ class InkLines {
     // What was written just before the equals sign is probably part of it,
     // so be generous about its position. This finds tall fractions.
     if (toLeft) {
+      int skipped = 0;
       for (int i = sign._index - 1; i >= 0; i--) {
         final bounds = _ink[i].bounds;
         if (!isOnSide(bounds) ||
-            _gap(bounds, area) > size * 1.8 ||
+            _gap(bounds, area) > size * 2.2 ||
             _verticalGap(bounds, area) > size * 0.35) {
-          break;
+          if (++skipped > 2) break;
+          continue;
         }
+        skipped = 0;
         add(i);
       }
     }
@@ -102,7 +106,7 @@ class InkLines {
             !isOnSide(bounds) ||
             bounds.center.dy < area.top ||
             bounds.center.dy > area.bottom ||
-            _gap(bounds, area) > size * 1.2) {
+            _gap(bounds, area) > size * 1.5) {
           continue;
         }
         add(i);

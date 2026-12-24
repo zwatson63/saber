@@ -9,6 +9,7 @@ import 'package:saber/math/calculate_dialog.dart';
 import 'package:saber/math/calculator.dart';
 import 'package:saber/math/ink_lines.dart';
 import 'package:saber/math/live_calculator.dart';
+import 'package:saber/math/sum_reader.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -67,7 +68,7 @@ void main() {
     calculator = LiveCalculator(
       recognizeInk: (strokes) async {
         timesRead++;
-        return strokes.map((stroke) => meaning[stroke]).join();
+        return InkReading(strokes.map((stroke) => meaning[stroke]).join());
       },
     );
     addTearDown(calculator.dispose);
@@ -179,7 +180,7 @@ void main() {
           builder: (context) => TextButton(
             onPressed: () async => result = await showCalculateDialog(
               context,
-              readInk: () async => r'\frac{1}{4}+m=',
+              readInk: () async => const InkReading(r'\frac{1}{4}+m='),
               readValues: () async => {'m': CalcNumber.parse('2')},
               color: Colors.black,
             ),

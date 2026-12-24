@@ -137,6 +137,18 @@ class Stows {
     true,
     volatile: !_isOnMainIsolate,
   );
+  /// Whether the eraser only removes the parts of strokes that it touches.
+  final eraserErasesPart = PlainStow(
+    'eraserErasesPart',
+    false,
+    volatile: !_isOnMainIsolate,
+  );
+  final partialEraserSize = PlainStow(
+    'partialEraserSize',
+    6.0,
+    volatile: !_isOnMainIsolate,
+  );
+
   /// Whether to work out sums as they're written.
   final mathAutoSolve = PlainStow(
     'mathAutoSolve',
