@@ -18,8 +18,8 @@ To merge upstream updates: `git fetch upstream && git merge upstream/main`.
 | `lib/components/canvas/_canvas_painter.dart` | Draws the resize handle |
 | `lib/components/canvas/canvas.dart` | Shows answers over the page |
 | `lib/components/toolbar/selection_bar.dart` | "Calculate" and "Convert to Math" buttons |
-| `lib/components/toolbar/toolbar.dart` | Passes the buttons' callbacks through, and the "Calculate as I write" button |
-| `lib/data/prefs.dart` | Two calculator settings |
+| `lib/components/toolbar/toolbar.dart` | Passes the buttons' callbacks through, the "Calculate as I write" button, and the eraser's options |
+| `lib/data/prefs.dart` | Calculator and eraser settings |
 | `lib/data/editor/editor_history.dart` | `HistoricResize` and `HistoricReplace` |
 | `lib/data/sentry/sentry_init.dart` | Never sends crash reports to Saber's developer |
 | `lib/pages/editor/editor.dart` | Handle dragging, undo, and replacing the ink |
@@ -33,6 +33,8 @@ To merge upstream updates: `git fetch upstream && git merge upstream/main`.
 | `lib/math/math_recognizer.dart` | Downloads and runs the model |
 | `lib/math/convert_to_math_dialog.dart` | Preview and edit dialog |
 | `lib/math/calculator.dart` | Scientific calculator that reads LaTeX, with exact fractions |
+| `lib/math/sum_reader.dart` | Reads long sums in pieces, so that no numbers are skipped |
+| `lib/data/tools/partial_eraser.dart`, `lib/components/toolbar/eraser_bar.dart` | Erases only the parts of strokes that are touched |
 | `lib/math/ink_lines.dart` | Finds handwritten equals signs and the maths beside them |
 | `lib/math/live_calculator.dart` | Works out sums as they're written |
 | `lib/math/math_answer_overlay.dart` | Draws the faint answers |

@@ -56,7 +56,12 @@ void main() {
 
   test('Erasing an end, everything, or nothing', () {
     expect(
-      PartialEraser.cut(_line(), Offset.zero, const Offset(20, 100), 10),
+      PartialEraser.cut(
+        _line(),
+        const Offset(0, 100),
+        const Offset(20, 100),
+        10,
+      ),
       hasLength(1),
     );
     expect(
