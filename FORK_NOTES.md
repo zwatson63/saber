@@ -35,6 +35,8 @@ To merge upstream updates: `git fetch upstream && git merge upstream/main`.
 | `lib/math/calculator.dart` | Scientific calculator that reads LaTeX, with exact fractions |
 | `lib/math/sum_reader.dart` | Reads long sums in pieces, so that no numbers are skipped |
 | `lib/data/tools/partial_eraser.dart`, `lib/components/toolbar/eraser_bar.dart` | Erases only the parts of strokes that are touched |
+| `lib/math/integration.dart` | Definite integrals |
+| `lib/math/ink_writer.dart` | Writes answers as pen strokes |
 | `lib/math/ink_lines.dart` | Finds handwritten equals signs and the maths beside them |
 | `lib/math/live_calculator.dart` | Works out sums as they're written |
 | `lib/math/math_answer_overlay.dart` | Draws the faint answers |

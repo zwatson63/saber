@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:saber/math/integration.dart';
+
 /// Something the calculator can't work out, with a message for the user.
 class CalculatorException implements Exception {
   const new(this.message);
@@ -224,20 +226,20 @@ class CalcNumber {
   }
 
   /// The answer as a decimal, like `0.3333333333` or `1.5e21`.
-  String toPlainText() {
+  String toPlainText({int digits = _digits}) {
     if (isZero) return '0';
     if (isInteger && numerator.abs() < BigInt.from(10).pow(15)) {
       return '$numerator';
     }
     final size = _approximate.abs();
     if (size < 1e-300) return '0';
-    var scientific = _approximate.toStringAsExponential(_digits - 1);
+    var scientific = _approximate.toStringAsExponential(digits - 1);
     var [mantissa, exponentText] = scientific.split('e');
     final exponent = int.parse(exponentText);
-    if (exponent >= -4 && exponent < _digits) {
+    if (exponent >= -4 && exponent < digits) {
       return _trimZeros(
         _approximate.toStringAsFixed(
-          (_digits - 1 - exponent).clamp(0, 20),
+          (digits - 1 - exponent).clamp(0, 20),
         ),
       );
     }
@@ -249,11 +251,26 @@ class CalcNumber {
       ? text.replaceFirst(RegExp(r'\.?0+$'), '')
       : text;
 
-  String toLatex() {
-    final [mantissa, ...exponent] = toPlainText().split('e');
+  String toLatex() => _toLatex(toPlainText());
+
+  static String _toLatex(String plainText) {
+    final [mantissa, ...exponent] = plainText.split('e');
     if (exponent.isEmpty) return mantissa;
     return '$mantissa\\times10^{${exponent.first}}';
   }
+
+  /// This number as part of a longer sum, without losing accuracy.
+  String toOperandLatex() {
+    final fraction = toFractionLatex();
+    final latex = isExact && !isRounded
+        ? toLatex()
+        : fraction ?? _toLatex(toPlainText(digits: 15));
+    return RegExp(r'^[\d.]+$').hasMatch(latex) ? latex : '($latex)';
+  }
+
+  /// Like [toFractionLatex], but written as `-1/3`.
+  String? toFractionText() =>
+      toFractionLatex() == null ? null : '$numerator/$denominator';
 
   /// The answer as a fraction, or null if that wouldn't be useful.
   String? toFractionLatex() {
@@ -279,6 +296,9 @@ class const Calculation({
 
   /// Things that the user might want to know, e.g. how something was read.
   required final List<String> notes,
+
+  /// Whether a letter was assumed to be a number that looks like it.
+  required final bool isGuess,
 });
 
 /// A scientific calculator that reads LaTeX. It doesn't do algebra.
@@ -310,23 +330,116 @@ class Calculator {
     return expression.isEmpty ? null : (name, expression);
   }
 
+  /// Whether [latex] starts with something like `\times 2`,
+  /// so it carries on from the answer before it.
+  static bool continuesPrevious(String latex) {
+    final List<String> tokens;
+    try {
+      tokens = _tokenize(latex);
+    } on CalculatorException {
+      return false;
+    }
+    if (tokens.length < 2) return tokens.length == 1 && tokens.first == '!';
+    return switch (tokens.first) {
+      '+' || '-' || r'\times' || r'\div' || '^' || '!' => true,
+      'x' || 'X' =>
+        _Parser._number.hasMatch(tokens[1]) ||
+            tokens[1] == '(' ||
+            _digitLookalikes.containsKey(tokens[1]),
+      _ => false,
+    };
+  }
+
+  /// Whether [latex] has something that only makes sense in a calculation.
+  static bool looksLikeCalculation(String latex) {
+    try {
+      return _tokenize(latex).any(
+        (token) => token == r'\int' || _Parser._functions.contains(token),
+      );
+    } on CalculatorException {
+      return true;
+    }
+  }
+
   /// Works out [latex]. If it has equals signs, like `a = 2 + 3 =`,
   /// this works out the last part that isn't empty.
-  Calculation calculate(String latex) {
+  ///
+  /// If [canGuess], unknown letters can be numbers that were misread.
+  Calculation calculate(String latex, {bool canGuess = true}) {
     final parts = latex.split('=').where((part) => part.trim().isNotEmpty);
     if (parts.isEmpty) throw const CalculatorException('Nothing to work out');
-    final parser = _Parser(_tokenize(parts.last), values, useDegrees);
-    final value = parser.readAll();
-    return Calculation(
-      value: value,
-      usesAngles: parser.usesAngles,
-      usedNames: parser.usedNames,
-      notes: parser.notes,
-    );
+    var tokens = _tokenize(parts.last);
+    final notes = <String>[
+      if (_markedFunction.hasMatch(parts.last))
+        'Read as an inverse, like cos⁻¹',
+      if (_decimalComma.hasMatch(parts.last))
+        'Read the comma as a decimal point',
+    ];
+    bool isGuess = false;
+    while (true) {
+      final parser = _Parser(List.of(tokens), values, useDegrees);
+      try {
+        final value = parser.readAll();
+        return Calculation(
+          value: value,
+          usesAngles: parser.usesAngles,
+          usedNames: parser.usedNames,
+          notes: [...notes, ...parser.notes],
+          isGuess: isGuess,
+        );
+      } on UnknownValueException catch (e) {
+        final digit = _digitLookalikes[e.name];
+        if (!canGuess || digit == null) rethrow;
+        tokens = _replaceWithDigit(tokens, e.name, digit);
+        notes.add('Read ${e.name} as $digit');
+        isGuess = true;
+      }
+    }
+  }
+
+  /// Letters that are written like a digit.
+  static const _digitLookalikes = {
+    'Z': '2', 'O': '0', 'o': '0', 'l': '1', 'I': '1', 'S': '5', 'B': '8', //
+  };
+
+  static List<String> _replaceWithDigit(
+    List<String> tokens,
+    String letter,
+    String digit,
+  ) {
+    final result = <String>[];
+    bool joinsNext = false;
+    for (final token in tokens) {
+      final isLetter = token == letter;
+      final isNumber = isLetter || _Parser._number.hasMatch(token);
+      final text = isLetter ? digit : token;
+      if (isNumber &&
+          result.isNotEmpty &&
+          _Parser._number.hasMatch(result.last) &&
+          (isLetter || joinsNext)) {
+        result.last += text;
+      } else {
+        result.add(text);
+      }
+      joinsNext = isLetter;
+    }
+    return result;
   }
 
   static final _tokenPattern = RegExp(
     r'\\[A-Za-z]+|\\.|\d[\d,]*(?:\.\d*)?|\.\d+|[^\s]',
+  );
+
+  /// `0,11` or `1,5`, but not `1,234`.
+  static final _decimalComma = RegExp(
+    r'(?<![\d,.])(0+,\d+|\d+,(?:\d{1,2}|\d{4,}))(?![\d,.])',
+  );
+
+  /// The 1 in a handwritten cos⁻¹ is easily missed,
+  /// which leaves a line above or beside the function.
+  static final _markedFunction = RegExp(
+    r'\\(?:tilde|bar|hat|overline|vec|dot|widetilde|widehat|check)\s*'
+    r'\{\s*\\?(sin|cos|tan)\s*\}|\\?(sin|cos|tan)\s*\^\s*(?:-(?=\s*\()|\{\s*-\s*\})',
   );
 
   /// Commands that only change how something looks.
@@ -349,11 +462,24 @@ class Calculator {
 
   static List<String> _tokenize(String latex) {
     final tokens = <String>[];
-    // `\sqrt[3]{8}` needs its square brackets
-    final text = latex.replaceAllMapped(
-      RegExp(r'\\sqrt\s*\[([^\]]*)\]'),
-      (match) => '\\root{${match[1]}}',
-    );
+    final text = latex
+        // `\sqrt[3]{8}` needs its square brackets
+        .replaceAllMapped(
+          RegExp(r'\\sqrt\s*\[([^\]]*)\]'),
+          (match) => '\\root{${match[1]}}',
+        )
+        .replaceAllMapped(
+          RegExp(r'\\(?:operatorname|mathrm|text)\s*\{([A-Za-z]+)\}'),
+          (match) => ' ${match[1]} ',
+        )
+        .replaceAllMapped(
+          _markedFunction,
+          (match) => '\\${match[1] ?? match[2]}^{-1}',
+        )
+        .replaceAllMapped(
+          _decimalComma,
+          (match) => match[0]!.replaceFirst(',', '.'),
+        );
     for (final match in _tokenPattern.allMatches(text)) {
       final token = match[0]!;
       if (_ignored.contains(token)) continue;
@@ -383,9 +509,7 @@ class Calculator {
     outer:
     while (i < tokens.length) {
       for (final word in _words) {
-        if (i + word.length <= tokens.length &&
-            tokens.sublist(i, i + word.length).join() == word &&
-            tokens[i].length == 1) {
+        if (_spells(word, tokens, i)) {
           joined.add('\\$word');
           i += word.length;
           continue outer;
@@ -394,6 +518,38 @@ class Calculator {
       joined.add(tokens[i++]);
     }
     return joined;
+  }
+
+  /// What letters are often misread as, in functions like sin.
+  static const _letterLookalikes = {
+    's': {'S', '5'},
+    'i': {'l', 'I', '1', r'\ell', '|', r'\iota', 'j'},
+    'c': {'C'},
+    'o': {'O', '0', r'\sigma'},
+    't': {'T'},
+    'l': {'1', 'I', 'L', r'\ell', '|'},
+    'g': {'9', 'q'},
+    'n': {'N', r'\eta'},
+  };
+
+  /// Whether [word] is spelled out in [tokens] from [start].
+  static bool _spells(String word, List<String> tokens, int start) {
+    final end = start + word.length;
+    if (end > tokens.length) return false;
+    int exact = 0;
+    for (int i = 0; i < word.length; i++) {
+      final token = tokens[start + i];
+      if (token == word[i]) {
+        exact++;
+      } else if (!(_letterLookalikes[word[i]]?.contains(token) ?? false)) {
+        return false;
+      }
+    }
+    if (exact == word.length) return true;
+    // Only accept misread letters if it's clearly used as a function
+    return exact > 0 &&
+        end < tokens.length &&
+        (tokens[end] == '(' || tokens[end] == '^');
   }
 }
 
@@ -515,6 +671,7 @@ class _Parser {
         next == r'\sqrt' ||
         next == r'\root' ||
         next == r'\pi' ||
+        next == r'\int' ||
         _functions.contains(next) ||
         isName(next);
   }
@@ -646,6 +803,8 @@ class _Parser {
         return value.root(degree.numerator.toInt());
       case r'\pi':
         return CalcNumber.approximate(math.pi);
+      case r'\int':
+        return _readIntegral();
       default:
         throw CalculatorException("Can't work out $next");
     }
@@ -678,6 +837,123 @@ class _Parser {
       '${top.numerator}/${bottom.numerator}. Use × to multiply.',
     );
     return whole + top / bottom;
+  }
+
+  /// Reads `_{0}^{1} x dx`, after the integral sign.
+  CalcNumber _readIntegral() {
+    double? from, to;
+    while (_next == '^' || _next == '_') {
+      final isTop = _next == '^';
+      _position++;
+      final value = _readBound();
+      if (isTop) {
+        to = value;
+      } else {
+        from = value;
+      }
+    }
+    final (variable, body) = _readIntegrand();
+    if (from == null || to == null) {
+      throw const CalculatorException('This integral needs its two limits');
+    }
+
+    // Calculus always uses radians
+    final inner = Map.of(values);
+    bool hasAngles = false;
+    double evaluate(double x) {
+      inner[variable] = CalcNumber.approximate(x);
+      final parser = _Parser(List.of(body), inner, false);
+      final value = parser.readAll().toDouble();
+      hasAngles |= parser.usesAngles;
+      usedNames.addAll(parser.usedNames.where((name) => name != variable));
+      return value;
+    }
+
+    final double area;
+    try {
+      area = integrate(evaluate, from, to);
+    } on IntegrationException {
+      throw const CalculatorException("This integral doesn't have an answer");
+    }
+    if (hasAngles && useDegrees) notes.add('Integrals use radians');
+    return _recognizeFraction(area);
+  }
+
+  double _readBound() {
+    final start = _position;
+    final hasBraces = _take('{');
+    final isNegative = _take('-');
+    if (!isNegative) _take('+');
+    if (_take(r'\infty')) {
+      if (hasBraces) _expect('}');
+      return isNegative ? double.negativeInfinity : double.infinity;
+    }
+    _position = start;
+    if (!hasBraces && _take('-')) return -_readArgument().toDouble();
+    return _readArgument().toDouble();
+  }
+
+  /// Finds the variable from `dx`, and the tokens that are being integrated.
+  (String, List<String>) _readIntegrand() {
+    final start = _position;
+    int depth = 0, integrals = 0;
+    for (int i = start; i < tokens.length; i++) {
+      final token = tokens[i];
+      if (token == '{' || token == '(') depth++;
+      if (token == '}' || token == ')') depth--;
+      if (depth < 0) break;
+      if (token == r'\int') integrals++;
+      if (token != 'd' || i + 1 >= tokens.length || !isName(tokens[i + 1])) {
+        continue;
+      }
+      if (integrals > 0) {
+        integrals--;
+        continue;
+      }
+      final variable = tokens[i + 1];
+      if (depth == 0) {
+        _position = i + 2;
+        final body = tokens.sublist(start, i);
+        return (variable, body.isEmpty ? ['1'] : body);
+      }
+
+      // In `\frac{dx}{x}`, everything up to the end of the fraction counts.
+      int end = i + 2;
+      while (end < tokens.length) {
+        if (tokens[end] == '{' || tokens[end] == '(') depth++;
+        if (tokens[end] == '}' || tokens[end] == ')') depth--;
+        end++;
+        if (depth == 0 && (end >= tokens.length || tokens[end] != '{')) break;
+      }
+      final isAlone = tokens[i - 1] == '{' && tokens[i + 2] == '}';
+      _position = end;
+      return (
+        variable,
+        [
+          ...tokens.sublist(start, i),
+          if (isAlone) '1',
+          ...tokens.sublist(i + 2, end),
+        ],
+      );
+    }
+    throw const CalculatorException('This integral needs dx at the end');
+  }
+
+  /// Turns 0.33333333333 back into exactly 1/3.
+  static CalcNumber _recognizeFraction(double value) {
+    if (value.abs() > 1e9) return CalcNumber.approximate(value);
+    final tolerance = 3e-12 * math.max(value.abs(), 1e-3);
+    for (int denominator = 1; denominator <= 1000; denominator++) {
+      final numerator = (value * denominator).roundToDouble();
+      if (numerator == 0 && value != 0) continue;
+      if ((value - numerator / denominator).abs() <= tolerance) {
+        return CalcNumber.exact(
+          BigInt.from(numerator),
+          BigInt.from(denominator),
+        );
+      }
+    }
+    return CalcNumber.approximate(value);
   }
 
   CalcNumber _readFunction() {

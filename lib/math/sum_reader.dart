@@ -33,7 +33,13 @@ class SumReader {
   static const _shortPieceLength = 4;
 
   /// Returns the tokens, and whether they might be wrong.
-  Future<(List<String>, bool)> read(List<List<InkPoint>> strokes) async {
+  Future<(List<String>, bool)> read(List<List<InkPoint>> ink) async {
+    // The model expects sums to be written from left to right, but parts of
+    // them can be corrected or added later.
+    final strokes = [
+      for (final column in columnsOf(ink))
+        for (final i in column.toList()..sort()) ink[i],
+    ];
     final columns = columnsOf(strokes);
     bool isComplete(List<String> tokens) =>
         countSymbols(tokens) >= columns.length;

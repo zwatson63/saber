@@ -3,30 +3,74 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:saber/components/canvas/_stroke.dart';
 import 'package:saber/data/editor/page.dart';
 import 'package:saber/data/prefs.dart';
 import 'package:saber/math/calculator.dart';
 import 'package:saber/math/ink_lines.dart';
+import 'package:saber/math/ink_writer.dart';
 import 'package:saber/math/math_recognizer.dart';
 import 'package:saber/math/selection_geometry.dart';
 import 'package:saber/math/sum_reader.dart';
 
 /// An answer shown beside a handwritten equals sign.
-class const MathAnswer({
-  required final EqualsSign sign,
+class MathAnswer {
+  new({
+    required this.sign,
+    required this.strokes,
+    required this.reading,
+    required this.size,
+    required this.calculation,
+    this.isChained = false,
+  });
 
-  /// The strokes that were worked out, without the equals sign.
-  required final List<Stroke> strokes,
+  final EqualsSign sign;
 
-  required final InkReading reading,
+  /// All of the ink to the left of the equals sign.
+  final List<Stroke> strokes;
+
+  final InkReading reading;
 
   /// How tall the writing is.
-  required final double size,
+  final double size;
 
   /// Null if it couldn't be worked out.
-  required final Calculation? calculation,
-});
+  final Calculation? calculation;
+
+  /// Whether this carries on from the answer before it, like `× 2 =`.
+  final bool isChained;
+
+  bool get isUnsure => reading.isUnsure || (calculation?.isGuess ?? false);
+
+  Offset get _start =>
+      sign.bounds.centerRight + Offset(size * 0.35, 0);
+
+  /// The answer as pen strokes, ready to go on the page.
+  late final List<Stroke> ink = calculation == null
+      ? const []
+      : InkWriter.write(
+          calculation!.value.toPlainText(),
+          start: _start,
+          height: size * 0.9,
+          like: sign.top,
+          maxWidth: max(size, sign.top.page.size.width - _start.dx - 10),
+        );
+
+  /// Where the answer is on the page.
+  late final Rect box =
+      inkBoundsOf(ink) ??
+      Rect.fromLTWH(_start.dx, _start.dy - size / 2, size * 0.7, size);
+
+  MathAnswer movedTo(EqualsSign sign, double size) => MathAnswer(
+    sign: sign,
+    strokes: strokes,
+    reading: reading,
+    size: size,
+    calculation: calculation,
+    isChained: isChained,
+  );
+}
 
 /// The answers on one page.
 class MathAnswers extends ValueNotifier<List<MathAnswer>> {
@@ -35,7 +79,8 @@ class MathAnswers extends ValueNotifier<List<MathAnswer>> {
   static final _byPage = Expando<MathAnswers>();
   static MathAnswers of(EditorPage page) => _byPage[page] ??= MathAnswers._();
 
-  void Function(MathAnswer answer)? onTap;
+  /// Called with where the screen was tapped.
+  void Function(MathAnswer answer, Offset position)? onTap;
 }
 
 typedef InkRecognizer = Future<InkReading> Function(List<Stroke> strokes);
@@ -50,7 +95,8 @@ class LiveCalculator {
   static const delay = Duration(milliseconds: 800);
 
   final InkRecognizer recognizeInk;
-  final void Function(EditorPage page, MathAnswer answer)? onTap;
+  final void Function(EditorPage page, MathAnswer answer, Offset position)?
+  onTap;
 
   Timer? _timer;
   var _isDisposed = false;
@@ -101,17 +147,11 @@ class LiveCalculator {
       for (final sign in lines.equalsSigns) {
         if (!sign.contains(answer.sign.top)) continue;
         if (!listEquals(lines.before(sign), answer.strokes)) continue;
-        if (lines.after(sign).isNotEmpty) continue;
+        if (lines.hasInkAfter(sign, answer.box.right)) continue;
         result.add(
           sign.bounds == answer.sign.bounds
               ? answer
-              : MathAnswer(
-                  sign: sign,
-                  strokes: answer.strokes,
-                  reading: answer.reading,
-                  size: lines.sizeAt(sign),
-                  calculation: answer.calculation,
-                ),
+              : answer.movedTo(sign, lines.sizeAt(sign)),
         );
       }
     }
@@ -133,7 +173,7 @@ class LiveCalculator {
     try {
       if (!await _isReady() || _isDisposed) return;
       final answers = MathAnswers.of(page)
-        ..onTap = (answer) => onTap?.call(page, answer);
+        ..onTap = (answer, position) => onTap?.call(page, answer, position);
       final lines = InkLines(page.strokes);
       final result = _refresh(answers.value, lines);
       final values = _Values(this, lines);
@@ -141,7 +181,7 @@ class LiveCalculator {
       for (final answer in List.of(result)) {
         // The value of a letter might have changed
         final names = answer.calculation?.usedNames;
-        if (names != null && names.isEmpty) continue;
+        if (names != null && names.isEmpty && !answer.isChained) continue;
         final updated = await _solve(values, answer.sign, answer.strokes);
         final index = result.indexOf(answer);
         if (updated == null) {
@@ -154,7 +194,8 @@ class LiveCalculator {
       for (final sign in lines.equalsSigns) {
         if (result.any((answer) => answer.sign.top == sign.top)) continue;
         final strokes = lines.before(sign);
-        if (strokes.isEmpty || lines.after(sign).isNotEmpty) continue;
+        final room = sign.bounds.right + lines.sizeAt(sign) * 1.2;
+        if (strokes.isEmpty || lines.hasInkAfter(sign, room)) continue;
         final kept = _kept[sign.top];
         if (kept != null && listEquals(kept, strokes)) continue;
         final isNew =
@@ -193,6 +234,14 @@ class LiveCalculator {
     ];
   }
 
+  /// Works out every answer on [page] again, e.g. after changing a setting.
+  Future<void> recalculate(EditorPage page) {
+    final answers = MathAnswers.of(page);
+    for (final answer in answers.value) _changed.add(answer.sign.top);
+    answers.value = const [];
+    return update(page);
+  }
+
   Future<bool> _isReady() async =>
       recognizeInk != recognizeStrokes || await MathRecognizer.isDownloaded();
 
@@ -204,13 +253,47 @@ class LiveCalculator {
     EqualsSign sign,
     List<Stroke> strokes,
   ) async {
-    final reading = await _read(sign.top, strokes);
+    final lines = values.lines;
+    final previous = lines.signBefore(sign);
+
+    // In `2 + 3 = 5 × 2 =`, only read what's after the first equals sign
+    final sum = previous == null
+        ? strokes
+        : [
+            for (final stroke in strokes)
+              if (!previous.contains(stroke) &&
+                  stroke.lowQualityPath.getBounds().center.dx >
+                      previous.bounds.right)
+                stroke,
+          ];
+    if (sum.isEmpty) return null;
+
+    var reading = await _read(sign.top, sum);
+    bool isChained = false;
+    if (previous != null && Calculator.continuesPrevious(reading.latex)) {
+      final before = lines.before(previous);
+      final answer = before.isEmpty
+          ? null
+          : await _solve(values, previous, before);
+      final left = sum
+          .map((stroke) => stroke.lowQualityPath.getBounds().left)
+          .reduce(min);
+      final value = answer?.calculation?.value;
+      if (value != null && left < answer!.box.right + answer.size * 4) {
+        isChained = true;
+        reading = InkReading(
+          value.toOperandLatex() + reading.latex,
+          isUnsure: reading.isUnsure || answer.isUnsure,
+        );
+      }
+    }
+
     final latex = reading.latex;
     Calculation? calculation;
     try {
       calculation = await calculateWith(values._lookUp(sign), latex);
     } on UnknownValueException {
-      return null;
+      if (!Calculator.looksLikeCalculation(latex)) return null;
     } on CalculatorException catch (e) {
       log.fine('Could not work out $latex: $e');
       if (!_digit.hasMatch(latex)) return null;
@@ -219,8 +302,9 @@ class LiveCalculator {
       sign: sign,
       strokes: strokes,
       reading: reading,
-      size: values.lines.sizeAt(sign),
+      size: lines.sizeAt(sign),
       calculation: calculation,
+      isChained: isChained,
     );
   }
 
@@ -239,7 +323,10 @@ class LiveCalculator {
   ) async {
     final useDegrees = stows.mathUseDegrees.value;
     try {
-      return Calculator(useDegrees: useDegrees).calculate(latex);
+      // Letters might have a value on the page, so don't guess yet
+      return Calculator(
+        useDegrees: useDegrees,
+      ).calculate(latex, canGuess: false);
     } on UnknownValueException {
       return Calculator(
         useDegrees: useDegrees,

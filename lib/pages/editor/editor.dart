@@ -53,6 +53,7 @@ import 'package:saber/i18n/strings.g.dart';
 import 'package:saber/math/calculate_dialog.dart';
 import 'package:saber/math/convert_to_math_dialog.dart';
 import 'package:saber/math/ink_lines.dart';
+import 'package:saber/math/ink_writer.dart';
 import 'package:saber/math/live_calculator.dart';
 import 'package:saber/math/selection_geometry.dart';
 import 'package:saber/math/sum_reader.dart';
@@ -349,13 +350,7 @@ class EditorState extends State<Editor> {
   }
 
   late final _liveCalculator = LiveCalculator(
-    onTap: (page, answer) => _showCalculation(
-      page: page,
-      reading: answer.reading,
-      ink: answer.strokes,
-      beside: answer.sign.bounds,
-      size: answer.size,
-    ),
+    onTap: _onAnswerTap,
   );
 
   void undo([Historic? historic]) {
@@ -889,6 +884,13 @@ class EditorState extends State<Editor> {
           select.selectResult.pageIndexStart = select.selectResult.pageIndex;
         } else {
           shouldSave = false;
+          // Selecting a faint answer turns it into ink
+          _placeAnswers(page, [
+            for (final answer in MathAnswers.of(page).value)
+              if (answer.ink.isNotEmpty &&
+                  select.selectResult.path.contains(answer.box.center))
+                answer,
+          ]);
           select.onDragEnd(page.strokes, page.images);
 
           if (select.selectResult.isEmpty) {
@@ -946,11 +948,78 @@ class EditorState extends State<Editor> {
           ? strokes
           : strokes.where((stroke) => !sign.contains(stroke)).toList(),
       beside: sign?.bounds ?? bounds,
-      size: sign != null
-          ? lines.sizeAt(sign)
-          : bounds.height.clamp(15, 40).toDouble(),
+      size: InkLines.sizeOfStrokes(strokes),
       needsEqualsSign: sign == null,
     );
+  }
+
+  /// Shows what can be done with an answer.
+  Future<void> _onAnswerTap(
+    EditorPage page,
+    MathAnswer answer,
+    Offset position,
+  ) async {
+    if (coreInfo.readOnly) return;
+    Future<void> check() => _showCalculation(
+      page: page,
+      reading: answer.reading,
+      ink: answer.strokes,
+      beside: answer.sign.bounds,
+      size: answer.size,
+    );
+    final calculation = answer.calculation;
+    if (calculation == null) return check();
+
+    final useDegrees = stows.mathUseDegrees.value;
+    final screen = Offset.zero & MediaQuery.sizeOf(context);
+    final action = await showMenu<VoidCallback>(
+      context: context,
+      position: .fromRect(position & Size.zero, screen),
+      items: [
+        PopupMenuItem(
+          value: () => _placeAnswers(page, [answer]),
+          child: const Text('Write on page'),
+        ),
+        PopupMenuItem(
+          value: () => Clipboard.setData(
+            ClipboardData(text: calculation.value.toPlainText()),
+          ),
+          child: const Text('Copy'),
+        ),
+        PopupMenuItem(value: check, child: const Text('Check or fix')),
+        if (calculation.usesAngles)
+          PopupMenuItem(
+            value: () {
+              stows.mathUseDegrees.value = !useDegrees;
+              for (final page in coreInfo.pages) {
+                _liveCalculator.recalculate(page);
+              }
+            },
+            child: Text(useDegrees ? 'Use radians' : 'Use degrees'),
+          ),
+      ],
+    );
+    if (mounted) action?.call();
+  }
+
+  @visibleForTesting
+  void onAnswerTapForTesting(MathAnswer answer, Offset position) =>
+      _onAnswerTap(coreInfo.pages.first, answer, position);
+
+  /// Turns faint answers into ordinary ink.
+  void _placeAnswers(EditorPage page, List<MathAnswer> answers) {
+    if (answers.isEmpty) return;
+    final ink = [for (final answer in answers) ...answer.ink];
+    setState(() {
+      for (final stroke in ink) page.insertStroke(stroke);
+      history.recordChange(HistoricAdd(strokes: ink, images: []));
+      for (final answer in answers) {
+        _liveCalculator.hideAnswer(page, answer.strokes);
+      }
+    });
+    page.redrawStrokes();
+    _liveCalculator.onInkChanged(page);
+    autosaveAfterDelay();
   }
 
   /// Shows a calculation, and lets the user add its answer to the page.
@@ -969,46 +1038,57 @@ class EditorState extends State<Editor> {
       readInk: () async =>
           reading ?? await LiveCalculator.recognizeStrokes(ink),
       readValues: () => _liveCalculator.valuesOn(page),
-      color: ink.last.color,
-      needsEqualsSign: needsEqualsSign,
     );
     if (answer == null || !mounted) return;
-    final pageIndex = coreInfo.pages.indexOf(page);
-    if (pageIndex < 0) return;
 
-    final left = beside.right + size * 0.3;
-    final room = max(size, page.size.width - left);
-    final scale = min(
-      size / (CalculateDialog.fontSize * CalculateDialog.digitHeight),
-      room / answer.size.width,
-    );
-    final image = PngEditorImage(
-      id: coreInfo.nextImageId++,
-      extension: '.png',
-      imageProvider: MemoryImage(answer.png),
-      pageIndex: pageIndex,
-      pageSize: page.size,
-      onMoveImage: onMoveImage,
-      onDeleteImage: onDeleteImage,
-      onMiscChange: autosaveAfterDelay,
-      onLoad: () => setState(() {}),
-      newImage: false,
-      assetCache: coreInfo.assetCache,
-      dstRect: .fromLTWH(
-        left,
-        beside.center.dy - answer.size.height * scale / 2,
-        answer.size.width * scale,
-        answer.size.height * scale,
-      ),
+    final start = beside.centerRight + Offset(size * 0.35, 0);
+    final strokes = InkWriter.write(
+      answer,
+      prefix: needsEqualsSign ? '=' : '',
+      start: start,
+      height: size * 0.9,
+      like: ink.last,
+      maxWidth: max(size, page.size.width - start.dx - 10),
     );
     setState(() {
-      page.images.add(image);
+      for (final stroke in strokes) page.insertStroke(stroke);
       Select.currentSelect.unselect();
-      history.recordChange(HistoricAdd(strokes: const [], images: [image]));
+      history.recordChange(HistoricAdd(strokes: strokes, images: []));
       _liveCalculator.hideAnswer(page, ink);
     });
     page.redrawStrokes();
+    _liveCalculator.onInkChanged(page);
     autosaveAfterDelay();
+  }
+
+  /// If [latex] is a sum like `2+3=`, writes its answer beside [equation].
+  Future<List<Stroke>> _answerEquation(
+    EditorPage page,
+    String latex,
+    Rect equation,
+    double size,
+    Stroke like,
+  ) async {
+    if (!latex.trimRight().endsWith('=')) return const [];
+    try {
+      final calculation = await LiveCalculator.calculateWith(
+        () => _liveCalculator.valuesOn(page),
+        latex,
+      );
+      if (calculation.isGuess) return const [];
+      final start = equation.centerRight + Offset(size * 0.35, 0);
+      return InkWriter.write(
+        calculation.value.toPlainText(),
+        start: start,
+        height: size,
+        like: like,
+        maxWidth: max(size, page.size.width - start.dx - 10),
+      );
+    } catch (e) {
+      // It's fine to have an equation without an answer
+      log.fine('No answer for $latex: $e');
+      return const [];
+    }
   }
 
   /// Replaces the selected handwriting with an equation.
@@ -1047,15 +1127,25 @@ class EditorState extends State<Editor> {
       assetCache: coreInfo.assetCache,
       dstRect: Alignment.centerLeft.inscribe(fitted, inkBounds),
     );
+    final answer = await _answerEquation(
+      page,
+      math.latex,
+      image.dstRect,
+      // The equation's font size is 32, and digits are about 0.65 of that
+      32 * 0.65 * fitted.width / math.size.width,
+      strokes.first,
+    );
+    if (!mounted) return;
 
     setState(() {
       for (final stroke in strokes) page.strokes.remove(stroke);
+      for (final stroke in answer) page.insertStroke(stroke);
       page.images.add(image);
       select.unselect();
       history.recordChange(
         HistoricReplace(
           removed: HistoricDelete(strokes: strokes, images: const []),
-          added: HistoricAdd(strokes: const [], images: [image]),
+          added: HistoricAdd(strokes: answer, images: [image]),
         ),
       );
     });

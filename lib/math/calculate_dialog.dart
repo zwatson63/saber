@@ -1,7 +1,3 @@
-import 'dart:typed_data';
-import 'dart:ui' as ui;
-
-import 'package:flutter/rendering.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:logging/logging.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,25 +7,16 @@ import 'package:saber/math/live_calculator.dart';
 import 'package:saber/math/math_recognizer.dart';
 import 'package:saber/math/sum_reader.dart';
 
-/// A picture of an answer to put on the page.
-class const AnswerImage({
-  required final Uint8List png,
-  required final Size size,
-});
-
-Future<AnswerImage?> showCalculateDialog(
+/// Returns the answer to write on the page, or null.
+Future<String?> showCalculateDialog(
   BuildContext context, {
   required Future<InkReading> Function() readInk,
   required Future<Map<String, CalcNumber>> Function() readValues,
-  required Color color,
-  bool needsEqualsSign = false,
-}) => showDialog<AnswerImage>(
+}) => showDialog<String>(
   context: context,
   builder: (context) => CalculateDialog(
     readInk: readInk,
     readValues: readValues,
-    color: color,
-    needsEqualsSign: needsEqualsSign,
   ),
 );
 
@@ -39,22 +26,10 @@ class CalculateDialog extends StatefulWidget {
     super.key,
     required this.readInk,
     required this.readValues,
-    required this.color,
-    this.needsEqualsSign = false,
   });
 
   final Future<InkReading> Function() readInk;
   final Future<Map<String, CalcNumber>> Function() readValues;
-  final Color color;
-
-  /// Whether to put an equals sign in front of the answer.
-  final bool needsEqualsSign;
-
-  static const fontSize = 40.0;
-
-  /// A digit is about this much of the font size.
-  static const digitHeight = 0.65;
-
   @override
   State<CalculateDialog> createState() => _CalculateDialogState();
 }
@@ -62,7 +37,6 @@ class CalculateDialog extends StatefulWidget {
 class _CalculateDialogState extends State<CalculateDialog> {
   static final log = Logger('CalculateDialog');
 
-  final _answerKey = GlobalKey();
   final _controller = TextEditingController();
   var _isReading = true;
   var _isUnsure = false;
@@ -133,17 +107,10 @@ class _CalculateDialogState extends State<CalculateDialog> {
     });
   }
 
-  Future<void> _addToPage() async {
-    final boundary =
-        _answerKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-    final size = boundary.size;
-    final image = await boundary.toImage(pixelRatio: 4);
-    final data = await image.toByteData(format: ui.ImageByteFormat.png);
-    image.dispose();
-    if (!mounted || data == null) return;
-    Navigator.of(
-      context,
-    ).pop(AnswerImage(png: data.buffer.asUint8List(), size: size));
+  void _addToPage() {
+    final value = _calculation!.value;
+    final fraction = _showFraction ? value.toFractionText() : null;
+    Navigator.of(context).pop(fraction ?? value.toPlainText());
   }
 
   @override
@@ -154,7 +121,6 @@ class _CalculateDialogState extends State<CalculateDialog> {
     final showFraction = _showFraction && fraction != null;
     final reading = _controller.text.trim();
     final values = _values;
-    final prefix = widget.needsEqualsSign ? '=' : '';
 
     return AlertDialog(
       title: const Text('Calculate'),
@@ -209,17 +175,11 @@ class _CalculateDialogState extends State<CalculateDialog> {
                       ),
                       child: FittedBox(
                         fit: .scaleDown,
-                        child: RepaintBoundary(
-                          key: _answerKey,
-                          child: Padding(
-                            padding: const .all(2),
-                            child: Math.tex(
-                              '$prefix${showFraction ? fraction : value.toLatex()}',
-                              textStyle: TextStyle(
-                                fontSize: CalculateDialog.fontSize,
-                                color: widget.color,
-                              ),
-                            ),
+                        child: Math.tex(
+                          showFraction ? fraction : value.toLatex(),
+                          textStyle: const TextStyle(
+                            fontSize: 40,
+                            color: Colors.black,
                           ),
                         ),
                       ),

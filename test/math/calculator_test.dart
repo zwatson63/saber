@@ -69,6 +69,36 @@ void main() {
     r'\log_{2}8': '3',
     r'\ln e': '1',
     r'2\pi': '6.283185307',
+    // Integrals
+    r'\int_{0}^{1}xdx': '0.5',
+    r'\int_0^1x^2dx': '0.3333333333',
+    r'\int^{3}_{1}(2x+1)dx': '10',
+    r'\int_{1}^{0}xdx': '-0.5',
+    r'\int_{0}^{\pi}\sin xdx': '2',
+    r'\int_{0}^{2\pi}\sin xdx': '0',
+    r'\int_{0}^{\frac{\pi}{2}}\cos^{2}\theta d\theta': '0.7853981634',
+    r'\int_{0}^{1}e^{x}dx': '1.718281828',
+    r'\int_{1}^{2}\frac{dx}{x}': '0.6931471806',
+    r'\int_{1}^{2}\frac{1}{x}\mathrm{d}x': '0.6931471806',
+    r'\int_{0}^{1}\frac{1}{\sqrt{x}}dx': '2',
+    r'\int_{0}^{1}\sqrt{1-x^{2}}dx': '0.7853981634',
+    r'\int_{-1}^{2}|x|dx': '2.5',
+    r'\int_{0}^{5}dx': '5',
+    r'\int_{-\infty}^{\infty}e^{-x^{2}}dx': '1.772453851',
+    r'\int_{1}^{\infty}\frac{1}{x^{2}}dx': '1',
+    r'2\int_{0}^{1}xdx+1': '2',
+    r'\int_{0}^{1}\int_{0}^{2}xydxdy': '1',
+    // How the model reads real handwriting
+    'sln(30)': '0.5',
+    's1n(30)': '0.5',
+    'c0s(60)': '0.5',
+    r'\tilde{\cos}(0,5)': '60',
+    r'\overline{cos}(0.5)': '60',
+    r'\cos^{-}(0.5)': '60',
+    'cos^-(0.5)': '60',
+    r'\operatorname{sin}(30)': '0.5',
+    '1,5+0,25': '1.75',
+    '1Z+3': '15',
     // Equals signs
     '2+3=': '5',
     'a=2+3=': '5',
@@ -126,8 +156,13 @@ void main() {
       '(',
       '',
       '1.2.3',
-      '1,23',
       r'\int2',
+      r'\int xdx',
+      r'\int_{0}^{1}x',
+      r'\int_{0}^{1}\frac{1}{x}dx',
+      r'\int_{-1}^{1}\frac{1}{x}dx',
+      r'\int_{-1}^{2}\frac{1}{x^{2}}dx',
+      r'\int_{1}^{\infty}\frac{1}{x}dx',
       '200!',
       '9^{9^{9}}',
       '{',
@@ -140,6 +175,42 @@ void main() {
       );
     }
     expect(() => work('2y'), throwsA(isA<UnknownValueException>()));
+  });
+
+  test('Guesses are marked, and real values come first', () {
+    expect(Calculator().calculate('1Z+3').isGuess, isTrue);
+    expect(Calculator().calculate('12+3').isGuess, isFalse);
+    final values = {'S': CalcNumber.parse('7')};
+    expect(Calculator(values: values).calculate('S+1').isGuess, isFalse);
+    expect(
+      () => Calculator().calculate('S+1', canGuess: false),
+      throwsA(isA<UnknownValueException>()),
+    );
+  });
+
+  test('Integrals give exact fractions, in radians', () {
+    final third = Calculator().calculate(r'\int_{0}^{1}x^{2}dx');
+    expect(third.value.toFractionText(), '1/3');
+    final sine = Calculator().calculate(r'\int_{0}^{\pi}\sin xdx');
+    expect(sine.usesAngles, isFalse);
+    expect(sine.notes, ['Integrals use radians']);
+  });
+
+  test('Sums can carry on from the last answer', () {
+    for (final latex in ['x2', r'\times2', '+3', '-1', r'\div4', '^{2}', 'xZ']) {
+      expect(Calculator.continuesPrevious(latex), isTrue, reason: latex);
+    }
+    for (final latex in ['2+3', 'x+1', 'm', '(2)', '']) {
+      expect(Calculator.continuesPrevious(latex), isFalse, reason: latex);
+    }
+    String chain(String first, String next) => work(
+      Calculator().calculate(first).value.toOperandLatex() + next,
+    );
+    expect(chain(r'2\times3-1', r'\times2'), '10');
+    expect(chain('2-5', '^{2}'), '9');
+    expect(chain(r'\frac{1}{3}', r'\times3'), '1');
+    expect(chain(r'\sqrt{2}', '^{2}'), '2');
+    expect(chain('10^{23}', r'\div10'), '1e22');
   });
 
   test('Answers can be shown as fractions', () {

@@ -8,6 +8,7 @@ import 'package:saber/data/prefs.dart';
 import 'package:saber/math/calculate_dialog.dart';
 import 'package:saber/math/calculator.dart';
 import 'package:saber/math/ink_lines.dart';
+import 'package:saber/math/ink_writer.dart';
 import 'package:saber/math/live_calculator.dart';
 import 'package:saber/math/sum_reader.dart';
 
@@ -68,7 +69,7 @@ void main() {
     calculator = LiveCalculator(
       recognizeInk: (strokes) async {
         timesRead++;
-        return InkReading(strokes.map((stroke) => meaning[stroke]).join());
+        return InkReading(strokes.map((stroke) => meaning[stroke] ?? '').join());
       },
     );
     addTearDown(calculator.dispose);
@@ -109,6 +110,81 @@ void main() {
     equals(160, 85);
     final lines = InkLines(page.strokes);
     expect(lines.before(lines.equalsSigns.last), expression);
+  });
+
+  test('Finds the limits of an integral', () {
+    line('9+9', 60, 20);
+    final integral = stroke([
+      const Offset(120, 80),
+      const Offset(105, 90),
+      const Offset(105, 160),
+      const Offset(90, 170),
+    ], r'\int');
+    final limits = [
+      stroke([const Offset(100, 180), const Offset(110, 198)], '0'),
+      stroke([const Offset(125, 60), const Offset(126, 78)], '1'),
+    ];
+    final rest = [write('x', 140, 110), write('d', 170, 110)];
+    equals(210, 110);
+    final lines = InkLines(page.strokes);
+    expect(lines.before(lines.equalsSigns.single), [
+      integral,
+      ...limits,
+      ...rest,
+    ]);
+  });
+
+  test('Carries on from the answer before it', () async {
+    await added(line('2*3-1=', 100, 100));
+    expect(answers(), ['5']);
+    final first = MathAnswers.of(page).value.single;
+
+    // The first answer is still faint
+    final x = first.box.right + 20;
+    final next = line('*2=', x, 100);
+    await added(next);
+    expect(answers(), ['5', '10']);
+
+    // And as ink
+    for (final stroke in first.ink) {
+      page.insertStroke(stroke);
+      meaning[stroke] = '5';
+    }
+    calculator
+      ..hideAnswer(page, first.strokes)
+      ..onInkChanged(page);
+    await calculator.update(page);
+    expect(answers(), ['10']);
+  });
+
+  test('Answers are ink that fits beside the equals sign', () async {
+    await added(line('2*8=', 100, 100));
+    final answer = MathAnswers.of(page).value.single;
+    expect(answer.ink, isNotEmpty);
+    expect(answer.box.left, greaterThan(answer.sign.bounds.right));
+    expect(answer.box.center.dy, closeTo(answer.sign.bounds.center.dy, 5));
+    expect(answer.box.height, closeTo(answer.size * 0.9, 6));
+    for (final stroke in answer.ink) {
+      expect(stroke.toolId, answer.sign.top.toolId);
+      expect(stroke.options.isComplete, isTrue);
+    }
+  });
+
+  test('Long answers stay on the page', () async {
+    await added(line('1/7=', page.size.width - 200, 100));
+    final answer = MathAnswers.of(page).value.single;
+    expect(answer.box.right, lessThan(page.size.width));
+  });
+
+  test('Every kind of answer can be written', () {
+    for (final text in ['0123456789', '-1.5', '3.01e-23', '1/3', '-22/7']) {
+      final (lines, width) = InkWriter.layOutAnswer(text);
+      expect(lines, isNotEmpty);
+      expect(width, greaterThan(0.5), reason: text);
+      for (final p in lines.expand((line) => line)) {
+        expect(p.dx, inInclusiveRange(-0.01, width + 0.01), reason: text);
+      }
+    }
   });
 
   test('Long sums are worked out once = is written', () async {
@@ -173,7 +249,7 @@ void main() {
   testWidgets('The dialog shows the reading and recalculates when fixed', (
     tester,
   ) async {
-    AnswerImage? result;
+    String? result;
     await tester.pumpWidget(
       MaterialApp(
         home: Builder(
@@ -182,7 +258,6 @@ void main() {
               context,
               readInk: () async => const InkReading(r'\frac{1}{4}+m='),
               readValues: () async => {'m': CalcNumber.parse('2')},
-              color: Colors.black,
             ),
             child: const Text('open'),
           ),
@@ -201,15 +276,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Degrees'), findsOneWidget);
 
-    await tester.runAsync(() async {
-      tester
-          .widget<FilledButton>(
-            find.widgetWithText(FilledButton, 'Add to page'),
-          )
-          .onPressed!();
-      await Future<void>.delayed(const Duration(seconds: 2));
-    });
+    await tester.tap(find.text('Add to page'));
     await tester.pumpAndSettle();
-    expect(result!.png.sublist(1, 4), 'PNG'.codeUnits);
+    expect(result, '0.5');
   });
 }

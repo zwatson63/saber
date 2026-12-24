@@ -55,6 +55,19 @@ class InkLines {
 
   double sizeAt(EqualsSign sign) => _writingSize(sign);
 
+  /// The usual height of [strokes].
+  static double sizeOfStrokes(Iterable<Stroke> strokes) {
+    final sizes = [
+      for (final stroke in strokes)
+        () {
+          final bounds = stroke.lowQualityPath.getBounds();
+          return max(bounds.height, bounds.width / 2);
+        }(),
+    ]..sort();
+    if (sizes.isEmpty) return 30;
+    return max(8, sizes[(sizes.length * 0.75).floor()]);
+  }
+
   /// The strokes to the left of [sign] that belong to it, in drawing order.
   List<Stroke> before(EqualsSign sign) => _grow(sign, toLeft: true);
 
@@ -113,8 +126,53 @@ class InkLines {
         isGrowing = true;
       }
     }
+
+    // Limits can be completely above or below an integral sign.
+    for (final tall in [for (final i in found) _ink[i].bounds]) {
+      if (tall.height < size * 1.7 || tall.width > tall.height * 0.8) continue;
+      final near = Rect.fromLTRB(
+        tall.left - size * 0.4,
+        tall.top - size * 0.6,
+        tall.right + size * 0.8,
+        tall.bottom + size * 0.6,
+      );
+      for (int i = 0; i < _ink.length; i++) {
+        final bounds = _ink[i].bounds;
+        if (!found.contains(i) &&
+            !sign.contains(_ink[i].stroke) &&
+            isOnSide(bounds) &&
+            bounds.height < size * 1.2 &&
+            bounds.width < size * 1.2 &&
+            near.contains(bounds.center) &&
+            near.overlaps(bounds)) {
+          found.add(i);
+        }
+      }
+    }
     return [for (final i in found.toList()..sort()) _ink[i].stroke];
   }
+
+  /// The closest equals sign to the left of [sign] on the same line.
+  EqualsSign? signBefore(EqualsSign sign) {
+    final size = _writingSize(sign);
+    EqualsSign? closest;
+    for (final other in equalsSigns) {
+      if (other.bounds.right > sign.bounds.left ||
+          (other.bounds.center.dy - sign.bounds.center.dy).abs() > size) {
+        continue;
+      }
+      if (closest == null || other.bounds.right > closest.bounds.right) {
+        closest = other;
+      }
+    }
+    return closest;
+  }
+
+  /// Whether something was written on the line of [sign], starting between it
+  /// and [right].
+  bool hasInkAfter(EqualsSign sign, double right) => after(
+    sign,
+  ).any((stroke) => stroke.lowQualityPath.getBounds().left < right);
 }
 
 class const _Ink(final Stroke stroke, final Rect bounds);

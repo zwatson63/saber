@@ -1,5 +1,5 @@
-import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saber/components/canvas/_stroke.dart';
 import 'package:saber/components/canvas/invert_widget.dart';
 import 'package:saber/data/editor/page.dart';
 import 'package:saber/data/prefs.dart';
@@ -11,9 +11,6 @@ class MathAnswerOverlay extends StatelessWidget {
 
   final EditorPage page;
   final Widget child;
-
-  /// A digit is about this much of the font size.
-  static const digitHeight = 0.65;
 
   @override
   Widget build(BuildContext context) {
@@ -29,35 +26,16 @@ class MathAnswerOverlay extends StatelessWidget {
           builder: (context, value, _) => Stack(
             children: [
               for (final answer in value)
-                Positioned(
-                  left: answer.sign.bounds.right + answer.size * 0.3,
-                  top: answer.sign.bounds.center.dy - answer.size * 1.5,
-                  height: answer.size * 3,
+                Positioned.fromRect(
+                  rect: _areaOf(answer),
                   child: GestureDetector(
                     behavior: .opaque,
-                    onTap: () => answers.onTap?.call(answer),
-                    child: Padding(
-                      padding: .symmetric(horizontal: answer.size * 0.2),
-                      child: Center(
-                        widthFactor: 1,
-                        child: InvertWidget(
-                          invert: invert,
-                          child: Math.tex(
-                            switch (answer.calculation?.value.toLatex()) {
-                              null => '?',
-                              // Ask the user to tap and check it
-                              final value when answer.reading.isUnsure =>
-                                '$value\\;?',
-                              final value => value,
-                            },
-                            textStyle: TextStyle(
-                              fontSize: answer.size / digitHeight,
-                              color: answer.strokes.last.color.withValues(
-                                alpha: 0.5,
-                              ),
-                            ),
-                          ),
-                        ),
+                    onTapUp: (details) =>
+                        answers.onTap?.call(answer, details.globalPosition),
+                    child: InvertWidget(
+                      invert: invert,
+                      child: CustomPaint(
+                        painter: _AnswerPainter(answer, _areaOf(answer)),
                       ),
                     ),
                   ),
@@ -68,4 +46,61 @@ class MathAnswerOverlay extends StatelessWidget {
       ],
     );
   }
+
+  /// Leaves space around the answer so that it's easy to tap.
+  static Rect _areaOf(MathAnswer answer) {
+    final box = answer.box.inflate(answer.size * 0.3);
+    return .fromLTRB(box.left, box.top, box.right + answer.size, box.bottom);
+  }
+}
+
+class _AnswerPainter extends CustomPainter {
+  const new(this.answer, this.area);
+
+  final MathAnswer answer;
+  final Rect area;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.translate(-area.left, -area.top);
+    final color = answer.sign.top.color.withValues(alpha: 0.45);
+    // The same strokes that will be put on the page
+    for (final Stroke stroke in answer.ink) {
+      canvas.drawPath(stroke.highQualityPath, Paint()..color = color);
+    }
+
+    void write(String text, Offset position, double fontSize) {
+      TextPainter(
+          text: TextSpan(
+            text: text,
+            style: TextStyle(color: color, fontSize: fontSize),
+          ),
+          textDirection: .ltr,
+        )
+        ..layout()
+        ..paint(canvas, position)
+        ..dispose();
+    }
+
+    final box = answer.box;
+    final calculation = answer.calculation;
+    if (calculation == null) {
+      write('?', box.topLeft, answer.size);
+    } else {
+      if (answer.isUnsure) {
+        write('?', box.topRight + Offset(answer.size * 0.2, 0), answer.size);
+      }
+      if (calculation.usesAngles) {
+        write(
+          stows.mathUseDegrees.value ? 'DEG' : 'RAD',
+          box.bottomLeft,
+          answer.size * 0.3,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_AnswerPainter oldDelegate) =>
+      answer != oldDelegate.answer || area != oldDelegate.area;
 }
