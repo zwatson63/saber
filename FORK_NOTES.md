@@ -30,7 +30,8 @@ To merge upstream updates: `git fetch upstream && git merge upstream/main`.
 |---|---|
 | `lib/math/selection_geometry.dart` | Resizing, with exact undo |
 | `lib/math/ink_features.dart` | Prepares strokes for the model (port of InkTeX's MIT-licensed Python) |
-| `lib/math/math_recognizer.dart` | Downloads and runs the model |
+| `lib/math/math_recognizer.dart` | Runs the model |
+| `lib/math/model_downloader.dart` | Downloads and checks the model |
 | `lib/math/convert_to_math_dialog.dart` | Preview and edit dialog |
 | `lib/math/calculator.dart` | Scientific calculator that reads LaTeX, with exact fractions |
 | `lib/math/sum_reader.dart` | Reads long sums in pieces, so that no numbers are skipped |
@@ -44,17 +45,26 @@ To merge upstream updates: `git fetch upstream && git merge upstream/main`.
 | `test/math/`, `integration_test/` | Tests; the integration test runs the real model |
 | `.github/workflows/math-fork.yml` | Builds and tests every push to `math-convert` |
 
-## Model licence
-
-InkTeX v4-Mini's weights are CC BY-NC-SA 4.0 (non-commercial). They are
-downloaded on first use and must not be committed to this repo or bundled.
-
 ## Releases
 
 Builds pass `UPDATE_CHECK=false`, because Saber's update checker looks for the
-official app. To publish a release, set `VERSION` in `math-fork.yml`, write
-`RELEASE_NOTES.md`, and push a commit with `[release]` in its message.
+official app. To publish a release:
+
+1. On `math-convert`, change `MATH_VERSION` and `RELEASE_NOTES.md`, and wait for
+   the tests to pass.
+2. In the Actions tab, open **Publish Saber Math** and press **Run workflow**.
+   Only a person should do this. The workflow is on the `main` branch.
 
 Releases are signed with a private key kept in the `MATH_SIGNING` Actions
 secret (a base64 tar of `math.jks` and `key.properties`). Losing it means users
 must reinstall the app to update, so keep a backup. Never commit it.
+
+## The model
+
+`lib/math/math_recognizer.dart` lists the exact model files that were tested.
+Its author replaced the file on 24 December 2026 without changing its name,
+which broke downloads. The publish workflow keeps a copy in this repo's
+releases, with credit and its licence. The author's page is the backup.
+
+InkTeX v4-Mini's weights are CC BY-NC-SA 4.0 (non-commercial). Don't commit them
+to this repo or bundle them with the app.

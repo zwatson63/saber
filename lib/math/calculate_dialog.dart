@@ -5,6 +5,7 @@ import 'package:saber/data/prefs.dart';
 import 'package:saber/math/calculator.dart';
 import 'package:saber/math/live_calculator.dart';
 import 'package:saber/math/math_recognizer.dart';
+import 'package:saber/math/model_downloader.dart';
 import 'package:saber/math/sum_reader.dart';
 
 /// Returns the answer to write on the page, or null.
@@ -304,7 +305,9 @@ class _DownloadDialogState extends State<_DownloadDialog> {
       if (!mounted) return;
       setState(() {
         _isDownloading = false;
-        _error = "Couldn't download it. Check your Wi-Fi and try again.";
+        _error = e is ModelDownloadException
+            ? e.message
+            : ModelDownloadException.notSaved.message;
       });
     }
   }

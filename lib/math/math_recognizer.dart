@@ -5,13 +5,11 @@ import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:archive/archive_io.dart';
-import 'package:crypto/crypto.dart';
 import 'package:flutter_onnxruntime/flutter_onnxruntime.dart';
-import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:saber/math/ink_features.dart';
+import 'package:saber/math/model_downloader.dart';
 import 'package:saber/math/sum_reader.dart';
 
 /// Turns handwritten maths into LaTeX on this device.
@@ -23,11 +21,27 @@ abstract final class MathRecognizer {
   static final log = Logger('MathRecognizer');
 
   static const _folderName = 'inktex-v4-mini-onnx-int8';
-  static const _sha256 =
-      '4d9fed161046c1172922e9904e1ca86c77c1a175cd669b74fd9d4b0b6c774c95';
-  static final _url = Uri.parse(
-    'https://github.com/Wosca/inktex/releases/download/'
-    'v0.8.0-inktex-v4-mini/$_folderName.zip',
+  static final _downloader = ModelDownloader(
+    folderName: _folderName,
+    sources: [
+      // Our own copy, because the original file has been replaced before
+      Uri.parse(
+        'https://github.com/zwatson63/saber/releases/download/'
+        'model-inktex-v4-mini-1/$_folderName.zip',
+      ),
+      Uri.parse(
+        'https://github.com/Wosca/inktex/releases/download/'
+        'v0.8.0-inktex-v4-mini/$_folderName.zip',
+      ),
+    ],
+    approved: const {
+      // Published on 23 December 2026
+      '4d9fed161046c1172922e9904e1ca86c77c1a175cd669b74fd9d4b0b6c774c95':
+          131317798,
+      // Replaced on 24 December 2026
+      'fc4b95b49ff613b8cc383b80b2db237a8e705ef53eac3c4c307fd781788718a2':
+          130775031,
+    },
   );
   static const downloadSizeMb = 125;
 
@@ -56,48 +70,11 @@ abstract final class MathRecognizer {
     bool Function()? isCancelled,
   }) async {
     if (await isDownloaded()) return;
-    final models = await _modelsDirectory();
-    await models.create(recursive: true);
-    final zip = File('${models.path}/model.zip');
-    final unpacked = Directory('${models.path}/unpacking');
-
-    final client = http.Client();
-    try {
-      final response = await client.send(http.Request('GET', _url));
-      if (response.statusCode != 200) {
-        throw HttpException('Download failed (${response.statusCode})');
-      }
-      final total = response.contentLength ?? downloadSizeMb * 1000 * 1000;
-      final sink = zip.openWrite();
-      int received = 0;
-      try {
-        await for (final bytes in response.stream) {
-          if (isCancelled?.call() ?? false) return;
-          sink.add(bytes);
-          received += bytes.length;
-          onProgress?.call(min(received / total, 1));
-        }
-      } finally {
-        await sink.close();
-      }
-
-      final digest = await sha256.bind(zip.openRead()).first;
-      if (digest.toString() != _sha256) {
-        throw const FormatException('The download was damaged. Please retry.');
-      }
-
-      if (await unpacked.exists()) await unpacked.delete(recursive: true);
-      final zipPath = zip.path, unpackedPath = unpacked.path;
-      await Isolate.run(() => extractFileToDisk(zipPath, unpackedPath));
-      // Only a complete model ever gets its final name.
-      await Directory(
-        '${unpacked.path}/$_folderName',
-      ).rename((await _modelDirectory()).path);
-    } finally {
-      client.close();
-      if (await zip.exists()) await zip.delete();
-      if (await unpacked.exists()) await unpacked.delete(recursive: true);
-    }
+    await _downloader.download(
+      await _modelsDirectory(),
+      onProgress: onProgress,
+      isCancelled: isCancelled,
+    );
   }
 
   static Future<void> _load() async {

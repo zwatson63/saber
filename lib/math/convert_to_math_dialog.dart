@@ -8,6 +8,7 @@ import 'package:logging/logging.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saber/components/canvas/_stroke.dart';
 import 'package:saber/math/math_recognizer.dart';
+import 'package:saber/math/model_downloader.dart';
 import 'package:saber/math/selection_geometry.dart';
 
 /// The equation to put on the page.
@@ -115,7 +116,9 @@ class _ConvertToMathDialogState extends State<ConvertToMathDialog> {
       if (!mounted) return;
       setState(() {
         _stage = .needsDownload;
-        _error = "Couldn't download it. Check your Wi-Fi and try again.";
+        _error = e is ModelDownloadException
+            ? e.message
+            : ModelDownloadException.notSaved.message;
       });
     }
   }

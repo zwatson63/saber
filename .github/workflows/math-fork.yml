@@ -10,11 +10,6 @@ on:
 permissions:
   contents: read
 
-env:
-  VERSION: 1.2.0
-  # The public fingerprint of the key that releases are signed with
-  CERT_SHA256: bb45791a853e60724273f610c39e64f58fdaa6e619bd20e02bc8081f4126ef33
-
 concurrency:
   group: math-fork-${{ github.ref }}
   cancel-in-progress: true
@@ -107,64 +102,3 @@ jobs:
           disk-size: 8192M
           disable-animations: true
           script: flutter test integration_test/math_recognition_test.dart -d emulator-5554
-
-  # Publishes a signed APK when a commit message contains [release].
-  release:
-    if: contains(github.event.head_commit.message, '[release]')
-    needs: [build, recognize]
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Unpack the signing key
-        env:
-          MATH_SIGNING: ${{ secrets.MATH_SIGNING }}
-        run: |
-          if [ -z "$MATH_SIGNING" ]; then
-            echo "::error::The MATH_SIGNING secret is missing"
-            exit 1
-          fi
-          echo "$MATH_SIGNING" | base64 -di | tar x -C android
-          test -f android/key.properties
-
-      - uses: "./.github/shared_workflows/install_apt_dependencies"
-
-      - uses: adil192/setup-flutter-submodule@v3
-        with:
-          flutter-path: submodules/flutter
-
-      - name: Setup Android build tools
-        run: |
-          ANDROID_NDK=/usr/local/lib/android/sdk/ndk/29.0.14206865
-          echo "ANDROID_NDK=$ANDROID_NDK" >> $GITHUB_ENV
-          echo "ANDROID_NDK_HOME=$ANDROID_NDK" >> $GITHUB_ENV
-          echo "ANDROID_NDK_ROOT=$ANDROID_NDK" >> $GITHUB_ENV
-          echo "JAVA_HOME=$JAVA_HOME_25_X64" >> $GITHUB_ENV
-
-      - run: flutter config --no-cli-animations
-
-      - run: flutter pub get
-
-      - run: flutter build apk --release --target-platform android-arm,android-arm64 --dart-define=UPDATE_CHECK=false
-
-      - name: Check the APK's identity and signature
-        run: |
-          mv build/app/outputs/flutter-apk/app-release.apk "Saber-Math-$VERSION.apk"
-          tools=$(ls -d /usr/local/lib/android/sdk/build-tools/*/ | sort -V | tail -1)
-          "$tools/aapt2" dump badging "Saber-Math-$VERSION.apk" | grep "name='com.adilhanney.saber.mathfork'"
-          "$tools/apksigner" verify --print-certs "Saber-Math-$VERSION.apk" | tee certs.txt
-          grep -qi "$CERT_SHA256" certs.txt
-          sha256sum "Saber-Math-$VERSION.apk"
-
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "math-v$VERSION" "Saber-Math-$VERSION.apk" \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Saber Math $VERSION" --notes-file RELEASE_NOTES.md
