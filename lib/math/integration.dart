@@ -22,9 +22,12 @@ class _Integrator {
 
   static const _range = 4.0;
   static const _levels = 7;
-  static const _maxDepth = 24;
+  static const _maxDepth = 40;
   static const _maxEvaluations = 60000;
   int _evaluations = 0;
+
+  /// Differences smaller than this don't change the final answer.
+  double _negligible = 0;
 
   double integrate(double a, double b) {
     final (value, size) = _finiteOrNot(a, b, 0);
@@ -93,7 +96,8 @@ class _Integrator {
       final result = sum * step;
       if (previous != null &&
           level >= 3 &&
-          (result - previous).abs() <= 1e-12 * size * step) {
+          (result - previous).abs() <=
+              max(1e-12 * size * step, _negligible)) {
         // If it's still large at the ends, the real area is infinite
         if (ends > 1e-10 * size * step) return null;
         return (result, size * step);
@@ -101,7 +105,10 @@ class _Integrator {
       previous = result;
       step /= 2;
     }
-    return size == 0 ? (0, 0) : null;
+    if (size == 0) return (0, 0);
+    // The first attempt covers everything, so it shows how accurate to be
+    if (_negligible == 0) _negligible = 1e-14 * size * step * 2;
+    return null;
   }
 
   static double _sinh(double x) => (exp(x) - exp(-x)) / 2;

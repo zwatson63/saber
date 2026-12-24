@@ -81,7 +81,7 @@ void main() {
     expect(page.strokes, hasLength(3));
 
     await tester.tapAt(toScreen(editor, answer.box.center));
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
     expect(find.text('Copy'), findsOneWidget);
     await tester.tap(find.text('Write on page'));
     await tester.pump(const Duration(seconds: 1));

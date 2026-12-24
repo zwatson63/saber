@@ -69,6 +69,14 @@ void main() {
     calculator = LiveCalculator(
       recognizeInk: (strokes) async {
         timesRead++;
+        // Like the real reader, which reads from left to right
+        strokes = strokes.toList()
+          ..sort(
+            (a, b) => a.lowQualityPath
+                .getBounds()
+                .left
+                .compareTo(b.lowQualityPath.getBounds().left),
+          );
         return InkReading(strokes.map((stroke) => meaning[stroke] ?? '').join());
       },
     );
