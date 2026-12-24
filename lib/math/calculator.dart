@@ -648,6 +648,7 @@ class _Parser {
     final after = _afterNext;
     return after != null &&
         (_number.hasMatch(after) ||
+            Calculator._digitLookalikes.containsKey(after) ||
             after == '(' ||
             after == '-' ||
             after == r'\frac' ||
