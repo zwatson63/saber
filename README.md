@@ -3,10 +3,12 @@
 > It isn't made, endorsed or supported by Saber's developers. For the official app, go to
 > [saber-notes/saber](https://github.com/saber-notes/saber). Please don't report this fork's problems there.
 >
-> This fork, **Saber Math**, adds two things on the
+> This fork, **Saber Math**, adds these on the
 > [`math-convert`](https://github.com/zwatson63/saber/tree/math-convert) branch:
 > - **Resize a selection:** lasso your writing and drag the round handle.
 > - **Convert to Math:** turn handwritten equations into typeset ones on your device.
+> - **Calculate as you write:** end a handwritten sum with = to see the answer.
+> - **Partial eraser:** erase only the parts of strokes that you touch.
 >
 > **[Download Saber Math for Android](https://github.com/zwatson63/saber/releases/latest)**. It installs beside the official app.
 >
